@@ -52,7 +52,6 @@
         "temp/": true,
         "Temp/": true
     },
-    "dotnet.defaultSolution": "Evolution.sln",
     "[csharp]": {
         "editor.formatOnType": false
     }
