@@ -56,5 +56,6 @@
         "editor.formatOnType": false
     },
     "vstuc.refreshOnSave": true,
-    "vstuc.displayBackgroundProcesses": true
+    "vstuc.displayBackgroundProcesses": true,
+    "cmake.sourceDirectory": "/workspaces/Evolution-test/PhysX-main/ovphysx"
 }
