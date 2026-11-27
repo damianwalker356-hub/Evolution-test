@@ -54,5 +54,7 @@
     },
     "[csharp]": {
         "editor.formatOnType": false
-    }
+    },
+    "vstuc.refreshOnSave": true,
+    "vstuc.displayBackgroundProcesses": true
 }

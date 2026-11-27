@@ -64,8 +64,12 @@ public class BuildManager {
 		var buildPlayerOptions = new BuildPlayerOptions();
 		buildPlayerOptions.locationPathName = path;
 		buildPlayerOptions.scenes = new string[] {
-			"Assets/Scenes/CreatureBuildingScene.unity", 
-			"Assets/Scenes/EvolutionScene.unity"
+			"Assets/Scenes/EditorScene.unity",
+			"Assets/Scenes/SimulationContainerScene.unity",
+			"Assets/Scenes/SimulationScene.unity",
+			"Assets/Scenes/BestCreaturesScene.unity",
+			"Assets/Scenes/DummyScene.unity",
+			"Assets/Scenes/GalleryPlaybackScene.unity"
 		};
 		buildPlayerOptions.options = options;
 		buildPlayerOptions.target = target;
