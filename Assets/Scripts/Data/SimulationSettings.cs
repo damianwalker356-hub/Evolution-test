@@ -3,6 +3,11 @@ using System.IO;
 using Keiwando.Evolution;
 using Keiwando.JSON;
 
+public enum TrainingMode: byte {
+	Evolutionary = 0,
+	ReinforcementLearning = 1
+}
+
 public struct SimulationSettings {
 	
 	/// <summary>
@@ -56,6 +61,11 @@ public struct SimulationSettings {
 	/// </summary>
 	public MutationAlgorithm MutationAlgorithm;
 
+	/// <summary>
+	/// The learning strategy used to update the population between generations.
+	/// </summary>
+	public TrainingMode LearningMode;
+
 
 	public static readonly SimulationSettings Default = new SimulationSettings() {
 		Objective = Objective.Running,
@@ -67,7 +77,8 @@ public struct SimulationSettings {
 		MutationRate = 0.5f,
 		SelectionAlgorithm = SelectionAlgorithm.RankProportional,
 		RecombinationAlgorithm = RecombinationAlgorithm.OnePointCrossover,
-		MutationAlgorithm = MutationAlgorithm.Global
+		MutationAlgorithm = MutationAlgorithm.Global,
+		LearningMode = TrainingMode.Evolutionary
 	};
 
 	public SimulationSettings(Objective objective) {
@@ -82,6 +93,7 @@ public struct SimulationSettings {
 		this.SelectionAlgorithm = Default.SelectionAlgorithm;
 		this.RecombinationAlgorithm = Default.RecombinationAlgorithm;
 		this.MutationAlgorithm = Default.MutationAlgorithm;
+		this.LearningMode = Default.LearningMode;
 	}
 
 	#region Encode & Decode
@@ -102,6 +114,7 @@ public struct SimulationSettings {
 		writer.Write((byte)this.SelectionAlgorithm);
 		writer.Write((byte)this.RecombinationAlgorithm);
 		writer.Write((byte)this.MutationAlgorithm);
+		writer.Write((byte)this.LearningMode);
 
 		writer.WriteBlockLengthToOffset(dataLengthOffset);
 	}
@@ -121,6 +134,10 @@ public struct SimulationSettings {
 		SelectionAlgorithm selectionAlgorithm = (SelectionAlgorithm)reader.ReadByte();
 		RecombinationAlgorithm recombinationAlgorithm = (RecombinationAlgorithm)reader.ReadByte();
 		MutationAlgorithm mutationAlgorithm = (MutationAlgorithm)reader.ReadByte();
+		TrainingMode trainingMode = TrainingMode.Evolutionary;
+		if (reader.BaseStream.Position < byteAfterData) {
+			trainingMode = (TrainingMode)reader.ReadByte();
+		}
 
 		reader.BaseStream.Seek(byteAfterData, SeekOrigin.Begin);
 
@@ -134,7 +151,8 @@ public struct SimulationSettings {
 			MutationRate = mutationRate,
 			SelectionAlgorithm = selectionAlgorithm,
 			RecombinationAlgorithm = recombinationAlgorithm,
-			MutationAlgorithm = mutationAlgorithm
+			MutationAlgorithm = mutationAlgorithm,
+			LearningMode = trainingMode
 		};
 	}
 
@@ -149,6 +167,7 @@ public struct SimulationSettings {
 		public const string SelectionAlgorithm = "selectionAlgorithm";
 		public const string RecombinationAlgorithm = "recombinationAlgorithm";
 		public const string MutationAlgorithm = "mutationAlgorithm";
+		public const string TrainingMode = "trainingMode";
 	}
 
 	public JObject Encode() {
@@ -164,6 +183,7 @@ public struct SimulationSettings {
 		json[CodingKey.SelectionAlgorithm] = (int)this.SelectionAlgorithm;
 		json[CodingKey.RecombinationAlgorithm] = (int)this.RecombinationAlgorithm;
 		json[CodingKey.MutationAlgorithm] = (int)this.MutationAlgorithm;
+		json[CodingKey.TrainingMode] = (int)this.LearningMode;
 
 		return json;
 	}
@@ -192,6 +212,9 @@ public struct SimulationSettings {
 		settings.SelectionAlgorithm = (SelectionAlgorithm)json[CodingKey.SelectionAlgorithm].ToInt();
 		settings.RecombinationAlgorithm = (RecombinationAlgorithm)json[CodingKey.RecombinationAlgorithm].ToInt();
 		settings.MutationAlgorithm = (MutationAlgorithm)json[CodingKey.MutationAlgorithm].ToInt();
+		if (json.ContainsKey(CodingKey.TrainingMode)) {
+			settings.LearningMode = (TrainingMode)json[CodingKey.TrainingMode].ToInt();
+		}
 
 		return settings;
 	}

@@ -151,6 +151,20 @@ namespace Keiwando.Evolution {
                         tooltip = SettingsTooltips.TASK + (setupForPauseScreen ? "\nThis cannot be changed during a simulation." : "")
                     },
                     new SettingControl {
+                        type = SettingControlType.Multiselect,
+                        name = "Learning Mode",
+                        multiselectNames = ALL_TRAINING_MODE_NAMES,
+                        multiselectSelectedIndex = delegate () {
+                            return Array.IndexOf(ALL_TRAINING_MODES, simulationSettings.LearningMode);
+                        },
+                        onMultiselectIndexChanged = delegate (int index) {
+                            var settings = simulationSettings;
+                            settings.LearningMode = ALL_TRAINING_MODES[index];
+                            simulationSettings = settings;
+                        },
+                        tooltip = SettingsTooltips.LEARNING_MODE
+                    },
+                    new SettingControl {
                         type = SettingControlType.Toggle,
                         name = "Keep Best Creatures",
                         toggleValue = delegate () { return simulationSettings.KeepBestCreatures; },
@@ -158,6 +172,9 @@ namespace Keiwando.Evolution {
                             var settings = simulationSettings;
                             settings.KeepBestCreatures = isOn;
                             simulationSettings = settings;
+                        },
+                        disabledIf = delegate () {
+                            return simulationSettings.LearningMode == TrainingMode.ReinforcementLearning;
                         },
                         tooltip = SettingsTooltips.KEEP_BEST_CREATURES
                     },
@@ -201,6 +218,9 @@ namespace Keiwando.Evolution {
                             settings.SelectionAlgorithm = ALL_SELECTION_ALGORITHMS[index];
                             simulationSettings = settings;
                         },
+                        disabledIf = delegate () {
+                            return simulationSettings.LearningMode == TrainingMode.ReinforcementLearning;
+                        },
                         tooltip = SettingsTooltips.SELECTION_ALGORITHM
                     },
                     new SettingControl {
@@ -214,6 +234,9 @@ namespace Keiwando.Evolution {
                             var settings = simulationSettings;
                             settings.RecombinationAlgorithm = ALL_RECOMBINATION_ALGORITHMS[index];
                             simulationSettings = settings;
+                        },
+                        disabledIf = delegate () {
+                            return simulationSettings.LearningMode == TrainingMode.ReinforcementLearning;
                         },
                         tooltip = SettingsTooltips.RECOMBINATION_ALGORITHM
                     },
@@ -229,6 +252,9 @@ namespace Keiwando.Evolution {
                             settings.MutationAlgorithm = ALL_MUTATION_ALGORITHMS[index];
                             simulationSettings = settings;
                         },
+                        disabledIf = delegate () {
+                            return simulationSettings.LearningMode == TrainingMode.ReinforcementLearning;
+                        },
                         tooltip = SettingsTooltips.MUTATION_ALGORITHM
                     },
                     new SettingControl {
@@ -242,6 +268,9 @@ namespace Keiwando.Evolution {
                             var settings = simulationSettings;
                             settings.MutationRate = Math.Clamp(value, 0f, 1f);
                             simulationSettings = settings;
+                        },
+                        disabledIf = delegate () {
+                            return simulationSettings.LearningMode == TrainingMode.ReinforcementLearning;
                         },
                         tooltip = SettingsTooltips.MUTATION_RATE
                     },
@@ -473,6 +502,14 @@ namespace Keiwando.Evolution {
             "Tournament",
             "Uniform"
         };
+        private static TrainingMode[] ALL_TRAINING_MODES = new TrainingMode[] {
+            TrainingMode.Evolutionary,
+            TrainingMode.ReinforcementLearning
+        };
+        private static string[] ALL_TRAINING_MODE_NAMES = new string[] {
+            "Evolutionary",
+            "Reinforcement Learning"
+        };
         private static RecombinationAlgorithm[] ALL_RECOMBINATION_ALGORITHMS = new RecombinationAlgorithm[] {
             RecombinationAlgorithm.OnePointCrossover,
             RecombinationAlgorithm.MultiPointCrossover,
@@ -513,6 +550,11 @@ internal class SettingsTooltips {
 
     public static string POPULATION_SIZE = "The number of creatures to simulate in each generation.";
     public static string SIMULATION_TIME = "The number of seconds to simulate each creature.";
+    public static string LEARNING_MODE = @"<size=20><b>Learning Mode</b></size>
+
+Evolutionary mode selects, recombines, and mutates successful creatures.
+
+Reinforcement Learning uses an on-device policy-gradient update. Every creature in a generation shares the same neural-network policy; objective fitness is the episode reward, and the policy is updated after the generation finishes.";
     public static string TASK = @"<size=20>Task</size>
 
 The task that the creatures are trying to learn. This objective determines how the fitness score of each creature is calculated.

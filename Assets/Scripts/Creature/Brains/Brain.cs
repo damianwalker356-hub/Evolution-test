@@ -16,6 +16,10 @@ namespace Keiwando.Evolution {
 	[RequireComponent(typeof(Creature))]
 	abstract public class Brain : MonoBehaviour {
 
+		public const float POLICY_ACTION_STANDARD_DEVIATION = 0.15f;
+		public const float POLICY_LEARNING_RATE = 0.01f;
+		private const int MIN_POLICY_SAMPLES_PER_EPISODE = 16;
+
 		public FeedForwardNetwork Network { get; protected set; }
 
 		abstract public int NumberOfInputs { get; }
@@ -29,6 +33,9 @@ namespace Keiwando.Evolution {
 		private int[] muscleToOutputIndex;
 
 		private Muscle[] muscles;
+		private List<FeedForwardNetwork.PolicyGradientSample> policySamples;
+		private int policyStepCount;
+		private int maxPolicySamplesPerEpisode;
 
 		protected Creature creature;
 
@@ -88,12 +95,27 @@ namespace Keiwando.Evolution {
       };
     }
 
-		public void Init(NeuralNetworkSettings settings, Muscle[] muscles, UniqueMusclesContext uniqueMusclesContext, float[] chromosome = null) {
+		public void Init(
+			NeuralNetworkSettings settings,
+			Muscle[] muscles,
+			UniqueMusclesContext uniqueMusclesContext,
+			float[] chromosome = null,
+			bool reinforcementLearning = false,
+			int maxPolicySamplesPerEpisode = 256
+		) {
 
 			this.muscles = muscles;
 			this.muscleToOutputIndex = new int[muscles.Length];
 			this.numberOfUniqueMuscleIds = uniqueMusclesContext.numberOfUniqueMuscleIds;
       this.muscleToOutputIndex = uniqueMusclesContext.muscleToOutputIndex;
+			this.policySamples = reinforcementLearning
+				? new List<FeedForwardNetwork.PolicyGradientSample>()
+				: null;
+			this.policyStepCount = 0;
+			this.maxPolicySamplesPerEpisode = Math.Max(
+				MIN_POLICY_SAMPLES_PER_EPISODE,
+				maxPolicySamplesPerEpisode
+			);
 
 			this.Network = new FeedForwardNetwork(NumberOfInputs, NumberOfOutputs, settings, chromosome);
 		}
@@ -103,8 +125,30 @@ namespace Keiwando.Evolution {
 			if (Network != null && creature.Alive && creature.recordingPlayer == null) {
 				
 				UpdateInputs();
-				var outputs = Network.CalculateOutputs();
+				var outputs = policySamples != null
+					? Network.SampleOutputs(POLICY_ACTION_STANDARD_DEVIATION)
+					: Network.CalculateOutputs();
+				if (policySamples != null) {
+					CapturePolicySample(outputs);
+				}
 				ApplyOutputs(outputs);
+			}
+		}
+
+		public List<FeedForwardNetwork.PolicyGradientSample> GetPolicySamples() {
+			return policySamples;
+		}
+
+		private void CapturePolicySample(float[] actions) {
+			policyStepCount++;
+			if (policySamples.Count < maxPolicySamplesPerEpisode) {
+				policySamples.Add(Network.CapturePolicyGradientSample(actions));
+				return;
+			}
+
+			int replacementIndex = UnityEngine.Random.Range(0, policyStepCount);
+			if (replacementIndex < maxPolicySamplesPerEpisode) {
+				policySamples[replacementIndex] = Network.CapturePolicyGradientSample(actions);
 			}
 		}
 

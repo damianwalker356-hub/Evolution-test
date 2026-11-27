@@ -15,9 +15,11 @@ namespace Keiwando.Evolution {
 
 		public struct Solution {
 			public IChromosomeEncodable<float[]> Encodable;
+			public FeedForwardNetwork Network;
 			public CreatureStats Stats;
 			public int NumberOfNetworkOutputs;
 			public CreatureRecorder Recorder;
+			public List<FeedForwardNetwork.PolicyGradientSample> PolicySamples;
 		}
 
 		#region Events
@@ -207,6 +209,15 @@ namespace Keiwando.Evolution {
 				SimulationData.CurrentChromosomes = allChromosomes;
       }
 
+			if (Settings.LearningMode == TrainingMode.ReinforcementLearning) {
+				var policyWeights = SimulationData.CurrentChromosomes[0];
+				var sharedChromosomes = new float[Settings.PopulationSize][];
+				for (int i = 0; i < sharedChromosomes.Length; i++) {
+					sharedChromosomes[i] = (float[])policyWeights.Clone();
+				}
+				SimulationData.CurrentChromosomes = sharedChromosomes;
+			}
+
 			for (int i = 0; i < numberOfBatches; i++) {
 				
 				this.currentBatchNumber = i + 1;
@@ -291,9 +302,11 @@ namespace Keiwando.Evolution {
 					var creature = batch[j];
 					solutions[solutionIndex++] = new Solution() { 
 						Encodable = creature.brain.Network,
+						Network = creature.brain.Network,
 						Stats = creature.GetStatistics(this.Settings.SimulationTime),
 						NumberOfNetworkOutputs = creature.brain.Network.NumberOfOutputs,
-						Recorder = creature.recorder
+						Recorder = creature.recorder,
+						PolicySamples = creature.brain.GetPolicySamples()
 					};
 				}
 				
@@ -351,8 +364,74 @@ namespace Keiwando.Evolution {
 				SimulationWasSaved();
 			}
 
-			this.SimulationData.CurrentChromosomes = CreateNewChromosomes(Settings.PopulationSize, solutions, Settings.KeepBestCreatures);
+			if (Settings.LearningMode == TrainingMode.ReinforcementLearning) {
+				TrainReinforcementLearningPolicy(solutions);
+				this.SimulationData.CurrentChromosomes = CreateSharedPolicyPopulation(
+					Settings.PopulationSize,
+					solutions[0].Network.ToFloatArray()
+				);
+			} else {
+				this.SimulationData.CurrentChromosomes = CreateNewChromosomes(Settings.PopulationSize, solutions, Settings.KeepBestCreatures);
+			}
 			this.currentGenerationNumber += 1;
+		}
+
+		private static void TrainReinforcementLearningPolicy(Solution[] solutions) {
+			float meanReward = 0f;
+			foreach (var solution in solutions) {
+				if (float.IsNaN(solution.Stats.unclampedFitness)
+					|| float.IsInfinity(solution.Stats.unclampedFitness)) {
+					Debug.LogError("Reinforcement learning skipped because a creature produced a non-finite reward.");
+					return;
+				}
+				meanReward += solution.Stats.unclampedFitness;
+			}
+			meanReward /= solutions.Length;
+
+			float rewardVariance = 0f;
+			foreach (var solution in solutions) {
+				float difference = solution.Stats.unclampedFitness - meanReward;
+				rewardVariance += difference * difference;
+			}
+			rewardVariance /= solutions.Length;
+			float rewardStandardDeviation = Mathf.Sqrt(rewardVariance);
+			if (rewardStandardDeviation <= 0.000001f) {
+				return;
+			}
+
+			var policySamples = new List<FeedForwardNetwork.PolicyGradientSample>();
+			foreach (var solution in solutions) {
+				float advantage = Mathf.Clamp(
+					(solution.Stats.unclampedFitness - meanReward) / rewardStandardDeviation,
+					-2f,
+					2f
+				);
+				if (solution.PolicySamples == null) {
+					continue;
+				}
+				foreach (var sample in solution.PolicySamples) {
+					sample.Advantage = advantage;
+					policySamples.Add(sample);
+				}
+			}
+
+			if (policySamples.Count > 0) {
+				solutions[0].Network.TrainPolicyGradient(
+					policySamples,
+					Brain.POLICY_ACTION_STANDARD_DEVIATION,
+					Brain.POLICY_LEARNING_RATE
+				);
+			} else {
+				Debug.LogError("Reinforcement learning skipped because no policy samples were recorded.");
+			}
+		}
+
+		private static float[][] CreateSharedPolicyPopulation(int populationSize, float[] weights) {
+			var population = new float[populationSize][];
+			for (int i = 0; i < population.Length; i++) {
+				population[i] = (float[])weights.Clone();
+			}
+			return population;
 		}
 
 		void FixedUpdate() {
@@ -437,7 +516,19 @@ namespace Keiwando.Evolution {
 				AddObjectiveTracker(Settings.Objective, creature);
 				brain = AddBrainComponent(brainType, creature);
 			}
-			brain.Init(NetworkSettings, creature.muscles.ToArray(), this.uniqueMusclesContext, chromosome);
+			int maxPolicySamplesPerEpisode = Math.Clamp(
+				8192 / Math.Max(1, Settings.PopulationSize),
+				16,
+				512
+			);
+			brain.Init(
+				NetworkSettings,
+				creature.muscles.ToArray(),
+				this.uniqueMusclesContext,
+				chromosome,
+				Settings.LearningMode == TrainingMode.ReinforcementLearning,
+				maxPolicySamplesPerEpisode
+			);
 			
 			creature.brain = brain;
 		}

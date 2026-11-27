@@ -29,7 +29,11 @@ While you are able to download the source code and build the game for yourself f
 
 ## Building the Code
 
-In order to build Evolution from its source code you need to download Unity 6000.2.2f1 (including its iOS build support modules). Then, you can just open the folder in Unity, select a platform (command + shift + B) and build the application for that platform.
+In order to build Evolution from its source code you need Unity 6000.2.6f2 with the support module for your target platform. Open the folder in Unity, select a platform (command + shift + B), and build the application. Building for iOS requires macOS and Xcode.
+
+## Learning Modes
+
+The Simulation settings include two learning modes. Evolutionary mode is the default and continues to select, recombine, and mutate creature networks. Reinforcement Learning trains a shared network on-device with episodic policy gradients: each creature's objective fitness is its episode reward, and the network is updated between generations. The simulation objective and population size determine the reward task and number of rollouts.
 
 
 ## License
