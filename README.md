@@ -35,6 +35,10 @@ In order to build Evolution from its source code you need Unity 6000.2.6f2 with 
 
 The Simulation settings include two learning modes. Evolutionary mode is the default and continues to select, recombine, and mutate creature networks. Reinforcement Learning trains a shared network on-device with episodic policy gradients: each creature's objective fitness is its episode reward, and the network is updated between generations. The simulation objective and population size determine the reward task and number of rollouts.
 
+## Browser Evolution Lab
+
+The repository root contains a lightweight, standalone browser experience (`index.html`, `styles.css`, and `app.js`) for GitHub Pages. It lets visitors adjust a creature's body, edit hidden-layer sizes, watch a neural network control its movement, and evolve a population with selection, crossover, and mutation. This browser simulation is a simplified educational companion to the full Unity game and does not require a build step.
+
 
 ## License
 

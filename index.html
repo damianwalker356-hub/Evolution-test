@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111a24">
+    <title>Evolution Lab</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Evolution Lab home">
+          <span class="brand-mark" aria-hidden="true">E</span>
+          <span>EVOLUTION <span class="brand-light">LAB</span></span>
+        </a>
+        <div class="topbar-note"><span class="live-dot"></span> A living neural evolution sandbox</div>
+        <a class="source-link" href="https://github.com/damianwalker356-hub/Evolution-test" target="_blank" rel="noreferrer">PROJECT ↗</a>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">DESIGN · TRAIN · DISCOVER</p>
+          <h1>Give your creature<br><span>a brain of its own.</span></h1>
+          <p class="intro-copy">Shape a body, build its neural network, then let evolution find a way to move.</p>
+        </div>
+        <div class="generation-card" aria-live="polite">
+          <span class="eyebrow">GENERATION</span>
+          <strong id="generation-number">01</strong>
+          <span id="generation-caption">Ready to evolve</span>
+        </div>
+      </section>
+
+      <section class="workspace" aria-label="Creature evolution workspace">
+        <aside class="panel design-panel">
+          <div class="panel-heading">
+            <div class="step-index">01</div>
+            <div><p class="eyebrow">YOUR CREATURE</p><h2>Body design</h2></div>
+          </div>
+          <p class="panel-copy">Adjust the body that every creature in the next generation will inherit.</p>
+
+          <label class="control-row" for="leg-length">
+            <span>Leg length <output id="leg-length-value">1.2</output></span>
+            <input id="leg-length" type="range" min="0.8" max="1.7" step="0.1" value="1.2">
+          </label>
+          <label class="control-row" for="body-size">
+            <span>Body size <output id="body-size-value">1.0</output></span>
+            <input id="body-size" type="range" min="0.7" max="1.4" step="0.1" value="1">
+          </label>
+          <label class="control-row" for="motor-strength">
+            <span>Muscle strength <output id="motor-strength-value">1.0</output></span>
+            <input id="motor-strength" type="range" min="0.5" max="1.8" step="0.1" value="1">
+          </label>
+
+          <div class="design-note"><span class="note-icon">↗</span><span>Changing the body affects how well each evolved brain performs.</span></div>
+
+          <div class="section-divider"></div>
+          <div class="panel-heading compact-heading">
+            <div class="step-index">02</div>
+            <div><p class="eyebrow">THE BRAIN</p><h2>Neural network</h2></div>
+          </div>
+          <p class="panel-copy">Add or resize hidden layers. Each node processes body and movement sensors.</p>
+          <div class="network-controls">
+            <div id="layer-controls" class="layer-controls"></div>
+            <button id="add-layer" class="text-button" type="button">＋ Add hidden layer</button>
+          </div>
+          <div class="network-legend"><span><i class="legend-dot input-dot"></i> SENSORS</span><span><i class="legend-dot hidden-dot"></i> HIDDEN</span><span><i class="legend-dot output-dot"></i> MUSCLES</span></div>
+          <div id="network-graph" class="network-graph" role="img" aria-label="Visual diagram of the neural network"></div>
+        </aside>
+
+        <section class="panel simulation-panel" aria-label="Live creature simulation">
+          <div class="simulation-heading">
+            <div><p class="eyebrow">LIVE SIMULATION</p><h2>Watch it learn</h2></div>
+            <span class="sim-status" id="sim-status"><span class="live-dot"></span> LIVE</span>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="simulation" aria-label="Animated creature walking in a physics-inspired simulation"></canvas>
+            <div class="canvas-label"><span class="canvas-label-dot"></span> <span id="creature-label">TRIAL CREATURE</span></div>
+            <div class="canvas-distance"><span>DISTANCE</span><strong id="distance-readout">0.0 m</strong></div>
+          </div>
+          <div class="simulation-toolbar">
+            <button class="icon-button" id="play-toggle" type="button" aria-label="Pause simulation" title="Pause simulation"><span id="play-icon">Ⅱ</span></button>
+            <button class="icon-button" id="reset-simulation" type="button" aria-label="Reset simulation" title="Reset simulation">↺</button>
+            <div class="toolbar-separator"></div>
+            <span class="fitness-label">TRIAL DISTANCE</span>
+            <strong id="fitness-readout">—</strong>
+            <span class="toolbar-spacer"></span>
+            <span class="best-badge">BEST SCORE <strong id="best-fitness">—</strong></span>
+          </div>
+          <div class="evolution-controls">
+            <button class="evolve-button" id="evolve-button" type="button">
+              <span class="evolve-icon">↗</span>
+              <span><strong id="evolve-button-title">Evolve generation</strong><small>Evaluate the population and breed the next generation</small></span>
+              <span class="button-arrow">→</span>
+            </button>
+            <label class="auto-control" for="auto-evolve">
+              <input id="auto-evolve" type="checkbox">
+              <span class="switch"></span>
+              <span>Auto evolve</span>
+            </label>
+          </div>
+        </section>
+
+        <aside class="panel evolution-panel">
+          <div class="panel-heading">
+            <div class="step-index">03</div>
+            <div><p class="eyebrow">NATURAL SELECTION</p><h2>Evolution</h2></div>
+          </div>
+          <p class="panel-copy">The strongest performers pass their weights to the next generation. Mutation brings new ideas.</p>
+
+          <label class="control-row" for="population-size">
+            <span>Population <output id="population-size-value">18</output></span>
+            <input id="population-size" type="range" min="6" max="40" step="2" value="18">
+          </label>
+          <label class="control-row" for="mutation-rate">
+            <span>Mutation rate <output id="mutation-rate-value">18%</output></span>
+            <input id="mutation-rate" type="range" min="5" max="45" step="1" value="18">
+          </label>
+
+          <div class="section-divider"></div>
+          <div class="stats-heading"><span class="eyebrow">GENERATION STATS</span><span class="stats-live"><i></i> UPDATING</span></div>
+          <div class="stat-row"><span>Generations evolved</span><strong id="stat-generations">0</strong></div>
+          <div class="stat-row"><span>Best distance</span><strong id="stat-distance">—</strong></div>
+          <div class="stat-row"><span>Average distance</span><strong id="stat-average">—</strong></div>
+          <div class="stat-row"><span>Network weights</span><strong id="stat-weights">—</strong></div>
+
+          <div class="section-divider"></div>
+          <div class="insight-card">
+            <span class="insight-symbol">✳</span>
+            <div><strong>Small changes, new strategies</strong><p>Mutation tweaks a few network weights at a time. Keep evolving to see what your creature discovers.</p></div>
+          </div>
+          <p class="disclaimer">This is an experimental learning sandbox. Each generation is evaluated in a simplified browser simulation.</p>
+        </aside>
+      </section>
+      <footer class="footer"><span>EVOLUTION LAB</span><span>BUILT FOR CURIOSITY <span class="footer-spark">✳</span></span></footer>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>
