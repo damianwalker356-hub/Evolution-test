@@ -468,39 +468,39 @@ if(NOT WIN32)
     # time, but CMake does NOT add it to RUNPATH.  This prevents the stub
     # libcuda.so (SONAME libcuda.so.1) from shadowing the real CUDA driver
     # at runtime (CUDA_ERROR_STUB_LIBRARY / error 34).
-    if(DEFINED CUDA_DIR)
-        target_link_directories(OvruntimePhysX PRIVATE
+    if(DEFINED CUDA_DIR AND NOT "${CUDA_DIR}" STREQUAL "")
+        # OvruntimePhysX is a static archive, so these settings must reach the
+        # final consuming link rather than being applied to the archive step.
+        target_link_directories(OvruntimePhysX INTERFACE
             ${CUDA_DIR}/lib64
         )
-        target_link_options(OvruntimePhysX PRIVATE
+        target_link_options(OvruntimePhysX INTERFACE
             -Wl,--allow-shlib-undefined
             -L${CUDA_DIR}/lib64/stubs
         )
     endif()
 else()
-    if(DEFINED CUDA_DIR)
-        target_link_directories(OvruntimePhysX PRIVATE ${CUDA_DIR}/lib/x64)
+    if(DEFINED CUDA_DIR AND NOT "${CUDA_DIR}" STREQUAL "")
+        target_link_directories(OvruntimePhysX INTERFACE ${CUDA_DIR}/lib/x64)
         target_link_libraries(OvruntimePhysX PRIVATE cuda delayimp)
-        target_link_options(OvruntimePhysX PRIVATE /DELAYLOAD:nvcuda.dll)
+        target_link_options(OvruntimePhysX INTERFACE /DELAYLOAD:nvcuda.dll)
     endif()
 endif()
 
 # --- CUDA for the tensor plugin ---
-if(DEFINED CUDA_DIR)
-    if(WIN32)
-        target_link_libraries(OvruntimePhysX PRIVATE cudart_static)
-    else()
-        target_link_libraries(OvruntimePhysX PRIVATE cuda cudart_static)
-    endif()
+if(DEFINED CUDA_DIR AND NOT "${CUDA_DIR}" STREQUAL "")
+    target_link_libraries(OvruntimePhysX PRIVATE cudart_static)
 endif()
 
 # CUDA sources — platform-adaptive (native CUDA language on Linux / nvcc on Windows)
-ovruntime_target_add_cuda_sources(OvruntimePhysX
-    SOURCES     ${TENSORS_CUDA_SOURCE}
-    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/plugins"
-)
-if(NOT WIN32)
-    set_target_properties(OvruntimePhysX PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+if(DEFINED CUDA_DIR AND NOT "${CUDA_DIR}" STREQUAL "")
+    ovruntime_target_add_cuda_sources(OvruntimePhysX
+        SOURCES     ${TENSORS_CUDA_SOURCE}
+        INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/plugins"
+    )
+    if(NOT WIN32)
+        set_target_properties(OvruntimePhysX PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+    endif()
 endif()
 
 # PhysXGpu and (Windows-only) PhysXDevice64 are loaded at runtime. Keep
