@@ -90,7 +90,7 @@
           <div class="evolution-controls">
             <button class="evolve-button" id="evolve-button" type="button">
               <span class="evolve-icon">↗</span>
-              <span><strong id="evolve-button-title">Evolve generation</strong><small>Evaluate the population and breed the next generation</small></span>
+              <span><strong id="evolve-button-title">Evolve generation</strong><small id="evolve-button-description">Evaluate the population and breed the next generation</small></span>
               <span class="button-arrow">→</span>
             </button>
             <label class="auto-control" for="auto-evolve">
@@ -106,15 +106,33 @@
             <div class="step-index">03</div>
             <div><p class="eyebrow">NATURAL SELECTION</p><h2>Evolution</h2></div>
           </div>
-          <p class="panel-copy">The strongest performers pass their weights to the next generation. Mutation brings new ideas.</p>
+          <p class="panel-copy" id="evolution-copy">The strongest performers are bred, then the champion gets reward-guided practice.</p>
 
-          <label class="control-row" for="population-size">
+          <label class="control-row evolution-only" for="population-size">
             <span>Population <output id="population-size-value">18</output></span>
             <input id="population-size" type="range" min="6" max="40" step="2" value="18">
           </label>
-          <label class="control-row" for="mutation-rate">
+          <label class="control-row evolution-only" for="mutation-rate">
             <span>Mutation rate <output id="mutation-rate-value">18%</output></span>
             <input id="mutation-rate" type="range" min="5" max="45" step="1" value="18">
+          </label>
+
+          <label class="control-row strategy-control" for="learning-strategy">
+            <span>Learning strategy</span>
+            <select id="learning-strategy">
+              <option value="hybrid">Hybrid · evolution + RL</option>
+              <option value="evolution">Evolution only</option>
+              <option value="reinforcement">Reinforcement learning</option>
+            </select>
+          </label>
+          <p class="strategy-description" id="strategy-description">Selection, crossover, mutation, and policy-gradient fine-tuning work together.</p>
+          <label class="control-row reinforcement-only" for="learning-rate">
+            <span>RL learning rate <output id="learning-rate-value">0.20</output></span>
+            <input id="learning-rate" type="range" min="0.05" max="0.5" step="0.05" value="0.2">
+          </label>
+          <label class="control-row reinforcement-only" for="rl-episodes">
+            <span>RL episodes / generation <output id="rl-episodes-value">4</output></span>
+            <input id="rl-episodes" type="range" min="2" max="12" step="2" value="4">
           </label>
 
           <div class="section-divider"></div>
@@ -123,11 +141,12 @@
           <div class="stat-row"><span>Best distance</span><strong id="stat-distance">—</strong></div>
           <div class="stat-row"><span>Average distance</span><strong id="stat-average">—</strong></div>
           <div class="stat-row"><span>Network weights</span><strong id="stat-weights">—</strong></div>
+          <div class="stat-row"><span>Latest RL return</span><strong id="stat-rl-return">—</strong></div>
 
           <div class="section-divider"></div>
           <div class="insight-card">
             <span class="insight-symbol">✳</span>
-            <div><strong>Small changes, new strategies</strong><p>Mutation tweaks a few network weights at a time. Keep evolving to see what your creature discovers.</p></div>
+            <div><strong id="insight-title">Small changes, new strategies</strong><p id="insight-copy">Mutation tweaks a few network weights at a time. Keep evolving to see what your creature discovers.</p></div>
           </div>
           <p class="disclaimer">This is an experimental learning sandbox. Each generation is evaluated in a simplified browser simulation.</p>
         </aside>

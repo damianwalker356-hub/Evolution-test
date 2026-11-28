@@ -16,7 +16,12 @@
     layers: [6],
     populationSize: 18,
     mutationRate: 0.18,
+    learningStrategy: "hybrid",
+    learningRate: 0.2,
+    rlEpisodes: 4,
+    latestRLReturn: null,
     generation: 1,
+    generationCaption: "Ready to evolve",
     population: [],
     champion: null,
     championFitness: null,
@@ -65,6 +70,20 @@
     return values;
   }
 
+  function forwardWithCache(network, inputs) {
+    const activations = [inputs];
+    let values = inputs;
+    for (const layer of network.weights) {
+      values = layer.map(weights => {
+        let sum = weights[weights.length - 1];
+        for (let i = 0; i < values.length; i++) sum += values[i] * weights[i];
+        return Math.tanh(sum);
+      });
+      activations.push(values);
+    }
+    return { output: values, activations };
+  }
+
   function initialTrial() {
     return { x: 0, vx: 0, bodyAngle: 0, bodyVelocity: 0, hip: [0.03, -0.03], hipVelocity: [0, 0], time: 0 };
   }
@@ -82,8 +101,8 @@
     ];
   }
 
-  function physicsStep(trial, network, dt) {
-    const actions = forward(network, readSensors(trial));
+  function physicsStep(trial, network, dt, chosenActions = null) {
+    const actions = chosenActions ?? forward(network, readSensors(trial));
     const legLength = state.body.legLength;
     const height = legLength * 1.08;
     const mass = state.body.bodySize;
@@ -126,6 +145,105 @@
     const survived = trial.time;
     const fitness = trial.x + survived * 0.08 - (stabilityPenalty / Math.max(1, survived / TIME_STEP)) * 0.12;
     return { fitness, distance: Math.max(0, trial.x) };
+  }
+
+  function accumulatePolicyGradient(network, inputs, actions, means, advantage, gradients) {
+    const { activations } = forwardWithCache(network, inputs);
+    let deltas = means.map((mean, index) =>
+      ((actions[index] - mean) / (0.16 * 0.16)) * (1 - mean * mean) * advantage
+    );
+
+    for (let layerIndex = network.weights.length - 1; layerIndex >= 0; layerIndex--) {
+      const layer = network.weights[layerIndex];
+      const previousActivations = activations[layerIndex];
+      const previousDeltas = previousActivations.map((_, inputIndex) =>
+        layer.reduce((sum, node, nodeIndex) =>
+          sum + deltas[nodeIndex] * node[inputIndex], 0
+        ) * (1 - previousActivations[inputIndex] ** 2)
+      );
+
+      for (let nodeIndex = 0; nodeIndex < layer.length; nodeIndex++) {
+        for (let inputIndex = 0; inputIndex < previousActivations.length; inputIndex++) {
+          gradients[layerIndex][nodeIndex][inputIndex] += deltas[nodeIndex] * previousActivations[inputIndex];
+        }
+        gradients[layerIndex][nodeIndex][previousActivations.length] += deltas[nodeIndex];
+      }
+      deltas = previousDeltas;
+    }
+  }
+
+  function randomNormal() {
+    const first = Math.max(Number.EPSILON, Math.random());
+    return Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * Math.random());
+  }
+
+  async function trainWithPolicyGradients(network, episodeCount) {
+    const trajectories = [];
+    let totalReturn = 0;
+    for (let episode = 0; episode < episodeCount; episode++) {
+      const trial = initialTrial();
+      const trajectory = [];
+      let totalReward = 0;
+      const steps = Math.round(TRIAL_LENGTH / TIME_STEP);
+      for (let step = 0; step < steps; step++) {
+        const inputs = readSensors(trial);
+        const means = forward(network, inputs);
+        const actions = means.map(mean => clamp(mean + randomNormal() * 0.16, -1, 1));
+        const previousX = trial.x;
+        const fallen = physicsStep(trial, network, TIME_STEP, actions);
+        const reward = trial.x - previousX + 0.015 * TIME_STEP
+          - Math.abs(trial.bodyAngle) * 0.07 * TIME_STEP
+          - actions.reduce((sum, action) => sum + action * action, 0) * 0.002 * TIME_STEP
+          - (fallen ? 1 : 0);
+        trajectory.push({ inputs, actions, means, reward });
+        totalReward += reward;
+        if (fallen) break;
+      }
+      trajectories.push(trajectory);
+      totalReturn += totalReward;
+      setText("#sim-status", `RL EPISODE ${episode + 1}/${episodeCount}`);
+      if (episode % 2 === 1 || episode + 1 === episodeCount) {
+        await new Promise(resolve => window.requestAnimationFrame(resolve));
+      }
+    }
+
+    const discounted = trajectories.map(trajectory => {
+      const returns = Array(trajectory.length);
+      let value = 0;
+      for (let index = trajectory.length - 1; index >= 0; index--) {
+        value = trajectory[index].reward + 0.99 * value;
+        returns[index] = value;
+      }
+      return returns;
+    });
+    const allReturns = discounted.flat();
+    const meanReturn = allReturns.reduce((sum, value) => sum + value, 0) / Math.max(1, allReturns.length);
+    const variance = allReturns.reduce((sum, value) => sum + (value - meanReturn) ** 2, 0) / Math.max(1, allReturns.length);
+    const returnScale = Math.sqrt(variance) || 1;
+    const gradients = network.weights.map(layer => layer.map(node => node.map(() => 0)));
+    let sampleCount = 0;
+    for (let episode = 0; episode < trajectories.length; episode++) {
+      const trajectory = trajectories[episode];
+      for (let step = 0; step < trajectory.length; step++) {
+        const sample = trajectory[step];
+        const advantage = clamp((discounted[episode][step] - meanReturn) / returnScale, -3, 3);
+        accumulatePolicyGradient(network, sample.inputs, sample.actions, sample.means, advantage, gradients);
+        sampleCount++;
+      }
+    }
+    for (let layerIndex = 0; layerIndex < network.weights.length; layerIndex++) {
+      for (let nodeIndex = 0; nodeIndex < network.weights[layerIndex].length; nodeIndex++) {
+        for (let weightIndex = 0; weightIndex < network.weights[layerIndex][nodeIndex].length; weightIndex++) {
+          const gradient = gradients[layerIndex][nodeIndex][weightIndex] / Math.max(1, sampleCount);
+          network.weights[layerIndex][nodeIndex][weightIndex] = clamp(
+            network.weights[layerIndex][nodeIndex][weightIndex] + state.learningRate * clamp(gradient, -2, 2),
+            -3,
+            3
+          );
+        }
+      }
+    }
+    return { network, averageReturn: totalReturn / episodeCount };
   }
 
   function mutate(network) {
@@ -171,16 +289,40 @@
 
   function refreshStats() {
     setText("#generation-number", String(state.generation).padStart(2, "0"));
-    setText("#generation-caption", state.evolving ? "Evaluating population…" : `${state.generation - 1} ${state.generation === 2 ? "generation" : "generations"} evolved`);
+    setText("#generation-caption", state.evolving ? "Training…" : state.generationCaption);
     setText("#stat-generations", String(state.generation - 1));
     setText("#stat-distance", state.championDistance === null ? "—" : formatDistance(state.championDistance));
     setText("#stat-average", state.averageDistance === null ? "—" : formatDistance(state.averageDistance));
     setText("#best-fitness", state.championFitness === null ? "—" : state.championFitness.toFixed(2));
     setText("#stat-weights", String(countWeights(state.champion)));
+    setText("#stat-rl-return", state.latestRLReturn === null ? "—" : state.latestRLReturn.toFixed(2));
     setText("#fitness-readout", state.trial ? formatDistance(state.trial.x) : "—");
     setText("#distance-readout", formatDistance(state.trial?.x ?? 0));
-    setText("#evolve-button-title", state.evolving ? "Evolving…" : "Evolve generation");
+    setText("#evolve-button-title", state.evolving ? "Training…" : state.learningStrategy === "reinforcement" ? "Train creature" : "Evolve generation");
+    setText("#evolve-button-description", state.learningStrategy === "reinforcement"
+      ? "Improve the current brain with reward-guided practice"
+      : "Evaluate the population and breed the next generation");
     document.querySelector("#evolve-button").disabled = state.evolving;
+  }
+
+  function updateStrategyControls() {
+    const reinforcementOnly = state.learningStrategy === "reinforcement";
+    document.querySelectorAll(".evolution-only").forEach(control => { control.hidden = reinforcementOnly; });
+    document.querySelectorAll(".reinforcement-only").forEach(control => { control.hidden = state.learningStrategy === "evolution"; });
+    const descriptions = {
+      hybrid: "Selection, crossover, mutation, and policy-gradient fine-tuning work together.",
+      evolution: "The best runners reproduce; crossover and mutation explore new neural strategies.",
+      reinforcement: "A reward-guided policy gradient updates the current brain through practice episodes.",
+    };
+    const panelDescriptions = {
+      hybrid: ["The strongest performers are bred, then the champion gets reward-guided practice.", "Small changes, new strategies", "Mutation and reward-guided practice both shape the next generation."],
+      evolution: ["The strongest performers pass their weights to the next generation. Mutation brings new ideas.", "Small changes, new strategies", "Mutation tweaks network weights to explore new movement strategies."],
+      reinforcement: ["The current network learns from forward progress, balance, survival, and effort rewards.", "Practice shapes behavior", "Policy gradients reinforce actions that lead to higher episode rewards."],
+    };
+    setText("#strategy-description", descriptions[state.learningStrategy]);
+    setText("#evolution-copy", panelDescriptions[state.learningStrategy][0]);
+    setText("#insight-title", panelDescriptions[state.learningStrategy][1]);
+    setText("#insight-copy", panelDescriptions[state.learningStrategy][2]);
   }
 
   function renderLayerControls() {
@@ -263,17 +405,19 @@
     state.championFitness = null;
     state.championDistance = null;
     state.averageDistance = null;
+    state.latestRLReturn = null;
     state.results = [];
     state.trial = initialTrial();
     state.elapsed = 0;
     state.cameraX = 0;
+    state.generationCaption = message;
     setText("#generation-caption", message);
     renderLayerControls();
     refreshStats();
   }
 
   function setEditorEnabled(enabled) {
-    document.querySelectorAll(".design-panel input, .evolution-panel input, #add-layer").forEach(control => {
+    document.querySelectorAll(".design-panel input, .evolution-panel input, .evolution-panel select, #add-layer").forEach(control => {
       control.disabled = !enabled;
     });
   }
@@ -431,37 +575,66 @@
     state.evolving = true;
     const resumePlayback = state.playing;
     state.playing = false;
+    let completed = false;
     setEditorEnabled(false);
     refreshStats();
-    setText("#sim-status", "EVALUATING");
-    const ranked = [];
-    for (let index = 0; index < state.population.length; index += 4) {
-      const batch = state.population.slice(index, index + 4);
-      for (const network of batch) ranked.push({ network, ...evaluate(network) });
-      setText("#sim-status", `EVALUATING ${Math.min(index + batch.length, state.population.length)}/${state.population.length}`);
-      await new Promise(resolve => window.requestAnimationFrame(resolve));
+    try {
+      if (state.learningStrategy === "reinforcement") {
+        const trained = await trainWithPolicyGradients(cloneNetwork(state.champion), state.rlEpisodes);
+        const result = evaluate(trained.network);
+        state.champion = trained.network;
+        state.championFitness = result.fitness;
+        state.championDistance = result.distance;
+        state.averageDistance = result.distance;
+        state.latestRLReturn = trained.averageReturn;
+        state.results = [{ network: trained.network, ...result }];
+        state.population = Array.from({ length: state.populationSize }, () => cloneNetwork(trained.network));
+      } else {
+        const ranked = [];
+        for (let index = 0; index < state.population.length; index += 4) {
+          const batch = state.population.slice(index, index + 4);
+          for (const network of batch) ranked.push({ network, ...evaluate(network) });
+          setText("#sim-status", `EVALUATING ${Math.min(index + batch.length, state.population.length)}/${state.population.length}`);
+          await new Promise(resolve => window.requestAnimationFrame(resolve));
+        }
+        ranked.sort((a, b) => b.fitness - a.fitness);
+        if (state.learningStrategy === "hybrid") {
+          const trained = await trainWithPolicyGradients(cloneNetwork(ranked[0].network), state.rlEpisodes);
+          state.latestRLReturn = trained.averageReturn;
+          const refined = { network: trained.network, ...evaluate(trained.network) };
+          if (refined.fitness > ranked[0].fitness) ranked[0] = refined;
+          ranked.sort((a, b) => b.fitness - a.fitness);
+        }
+        state.results = ranked;
+        state.averageDistance = ranked.reduce((sum, item) => sum + item.distance, 0) / ranked.length;
+        const winner = ranked[0];
+        state.champion = winner.network;
+        state.championFitness = winner.fitness;
+        state.championDistance = winner.distance;
+        await new Promise(resolve => window.requestAnimationFrame(resolve));
+        state.population = breed(ranked);
+        if (state.learningStrategy === "hybrid") state.population[0] = cloneNetwork(winner.network);
+      }
+
+      state.trial = initialTrial();
+      state.elapsed = 0;
+      state.cameraX = 0;
+      state.generation++;
+      state.generationCaption = `${state.generation - 1} ${state.generation === 2 ? "generation" : "generations"} evolved`;
+      renderNetworkGraph();
+      completed = true;
+    } catch (error) {
+      console.error("Creature training failed:", error);
+      state.generationCaption = "Training failed — see browser console";
+      setText("#sim-status", "TRAINING FAILED");
+    } finally {
+      state.evolving = false;
+      state.playing = resumePlayback;
+      setEditorEnabled(true);
+      if (completed) setText("#sim-status", "LIVE");
+      refreshStats();
+      if (completed && state.autoEvolve) window.setTimeout(evolveGeneration, 180);
     }
-    ranked.sort((a, b) => b.fitness - a.fitness);
-    state.results = ranked;
-    state.averageDistance = ranked.reduce((sum, item) => sum + item.distance, 0) / ranked.length;
-    const winner = ranked[0];
-    state.champion = winner.network;
-    state.championFitness = winner.fitness;
-    state.championDistance = winner.distance;
-    state.trial = initialTrial();
-    state.elapsed = 0;
-    state.cameraX = 0;
-    renderNetworkGraph();
-    refreshStats();
-    await new Promise(resolve => window.requestAnimationFrame(resolve));
-    state.population = breed(ranked);
-    state.generation++;
-    state.evolving = false;
-    state.playing = resumePlayback;
-    setEditorEnabled(true);
-    setText("#sim-status", "LIVE");
-    refreshStats();
-    if (state.autoEvolve) window.setTimeout(evolveGeneration, 180);
   }
 
   document.querySelector("#add-layer").addEventListener("click", () => {
@@ -487,9 +660,13 @@
     state.cameraX = 0;
   });
 
-  setRangeHandlers("#leg-length", "#leg-length-value", value => { state.body.legLength = value; }, value => value.toFixed(1));
-  setRangeHandlers("#body-size", "#body-size-value", value => { state.body.bodySize = value; }, value => value.toFixed(1));
-  setRangeHandlers("#motor-strength", "#motor-strength-value", value => { state.body.muscleStrength = value; }, value => value.toFixed(1));
+  const updateBody = (key, value) => {
+    state.body[key] = value;
+    resetPopulation("Body changed — fresh population ready");
+  };
+  setRangeHandlers("#leg-length", "#leg-length-value", value => updateBody("legLength", value), value => value.toFixed(1));
+  setRangeHandlers("#body-size", "#body-size-value", value => updateBody("bodySize", value), value => value.toFixed(1));
+  setRangeHandlers("#motor-strength", "#motor-strength-value", value => updateBody("muscleStrength", value), value => value.toFixed(1));
   setRangeHandlers("#population-size", "#population-size-value", value => {
     state.populationSize = value;
     resetPopulation("Population changed — ready to evolve");
@@ -497,7 +674,20 @@
   setRangeHandlers("#mutation-rate", "#mutation-rate-value", value => {
     state.mutationRate = value / 100;
   }, value => `${value}%`);
+  setRangeHandlers("#learning-rate", "#learning-rate-value", value => {
+    state.learningRate = value;
+  }, value => value.toFixed(2));
+  setRangeHandlers("#rl-episodes", "#rl-episodes-value", value => {
+    state.rlEpisodes = value;
+  }, value => String(value));
+  document.querySelector("#learning-strategy").addEventListener("change", event => {
+    state.learningStrategy = event.target.value;
+    state.generationCaption = `${event.target.selectedOptions[0].textContent} selected`;
+    updateStrategyControls();
+    refreshStats();
+  });
 
+  updateStrategyControls();
   renderLayerControls();
   resetPopulation("Ready to evolve");
   window.addEventListener("resize", () => resizedCanvas());

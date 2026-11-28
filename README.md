@@ -37,7 +37,7 @@ The Simulation settings include two learning modes. Evolutionary mode is the def
 
 ## Browser Evolution Lab
 
-The repository root contains a lightweight, standalone browser experience (`index.html`, `styles.css`, and `app.js`) for GitHub Pages. It lets visitors adjust a creature's body, edit hidden-layer sizes, watch a neural network control its movement, and evolve a population with selection, crossover, and mutation. This browser simulation is a simplified educational companion to the full Unity game and does not require a build step.
+**[Open the Evolution Lab](https://damianwalker356-hub.github.io/Evolution-test/)** — a standalone browser app that runs without a build step. Visitors can adjust the creature's body, edit hidden-layer sizes, and choose evolutionary selection, policy-gradient reinforcement learning, or a hybrid that fine-tunes each generation's champion with RL.
 
 
 ## License
