@@ -31,7 +31,10 @@
             <h1 id="builder-title">Build a body <span>bone by bone.</span></h1>
             <p class="page-copy">Place joints, connect them with bones, then wire muscles between bones to give the nervous system something to control.</p>
           </div>
-          <div class="page-index"><span>WORKSPACE</span><strong>01</strong></div>
+          <div class="builder-heading-actions">
+            <a class="tool-button workspace-link" href="#network">Neural Network</a>
+            <button class="tool-button primary-small start-evolution" type="button">Evolve</button>
+          </div>
         </div>
 
         <div class="builder-layout">
@@ -102,7 +105,10 @@
             <h1 id="network-title">Shape the <span>neural network.</span></h1>
             <p class="page-copy">Choose hidden layers or load a JSON network. Inputs and muscle outputs must match your current creature.</p>
           </div>
-          <div class="page-index"><span>WORKSPACE</span><strong>02</strong></div>
+          <div class="builder-heading-actions">
+            <a class="tool-button workspace-link" href="#builder">Creature Builder</a>
+            <button class="tool-button primary-small start-evolution" type="button">Evolve</button>
+          </div>
         </div>
 
         <div class="network-layout">
@@ -152,10 +158,15 @@
             <h1 id="simulator-title">See what <span>your design can learn.</span></h1>
             <p class="page-copy">Test your current creature and network, then evolve a population or refine its brain with reinforcement learning.</p>
           </div>
-          <div class="generation-card" aria-live="polite">
-            <span class="eyebrow">GENERATION</span>
-            <strong id="generation-number">01</strong>
-            <span id="generation-caption">Ready to evolve</span>
+          <div class="simulator-heading-actions">
+            <div class="generation-card" aria-live="polite">
+              <span class="eyebrow">GENERATION</span>
+              <strong id="generation-number">01</strong>
+              <span id="generation-caption">Ready to evolve</span>
+            </div>
+            <button id="best-generation-button" class="best-generation-button" type="button" title="View the best creatures from completed generations" disabled>
+              Best of generation: —
+            </button>
           </div>
         </div>
 
@@ -225,6 +236,11 @@
               <span>RL episodes / generation <output id="rl-episodes-value">4</output></span>
               <input id="rl-episodes" type="range" min="2" max="12" step="2" value="4">
             </label>
+            <label class="control-row generation-duration-control" for="generation-duration">
+              <span>Time per generation <output id="generation-duration-value">30 sec</output></span>
+              <input id="generation-duration" type="range" min="10" max="120" step="10" value="30">
+              <small>Automatic evolution uses this interval between generations.</small>
+            </label>
 
             <div class="section-divider"></div>
             <div class="stats-heading"><span class="eyebrow">GENERATION STATS</span><span class="stats-live"><i></i> UPDATING</span></div>
@@ -244,6 +260,18 @@
 
       <footer class="footer"><span>EVOLUTION LAB</span><span>BUILT FOR CURIOSITY <span class="footer-spark">✳</span></span></footer>
     </main>
+    <dialog id="best-generations-dialog" class="best-generations-dialog" aria-labelledby="best-generations-title">
+      <div class="best-generations-header">
+        <div>
+          <p class="eyebrow">GENERATION ARCHIVE</p>
+          <h2 id="best-generations-title">Best runners</h2>
+        </div>
+        <button id="close-best-generations" class="icon-button" type="button" aria-label="Close generation archive">×</button>
+      </div>
+      <p class="panel-copy">Choose a completed generation to replay its best creature.</p>
+      <div id="best-generation-list" class="best-generation-list"></div>
+      <button id="current-generation-button" class="tool-button current-generation-button" type="button">Return to current generation</button>
+    </dialog>
     <script src="./app.js"></script>
   </body>
 </html>

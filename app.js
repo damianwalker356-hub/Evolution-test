@@ -34,6 +34,7 @@
     layers: [6],
     populationSize: 18,
     mutationRate: 0.18,
+    generationDuration: 30,
     learningStrategy: "hybrid",
     learningRate: 0.2,
     rlEpisodes: 4,
@@ -45,12 +46,16 @@
     championFitness: null,
     championDistance: null,
     results: [],
+    bestGenerations: [],
+    viewingBestGeneration: null,
     averageDistance: null,
     trial: null,
     elapsed: 0,
     playing: true,
     evolving: false,
     autoEvolve: false,
+    generationTimer: null,
+    lastGenerationStartedAt: null,
     lastFrame: 0,
     accumulator: 0,
     cameraX: 0,
@@ -780,15 +785,29 @@
 
   function refreshStats() {
     setText("#generation-number", String(state.generation).padStart(2, "0"));
-    setText("#generation-caption", state.evolving ? "Training…" : state.generationCaption);
+    setText("#generation-caption", state.evolving
+      ? "Training…"
+      : state.viewingBestGeneration
+        ? `Viewing best of generation ${state.viewingBestGeneration.generation}`
+        : state.generationCaption);
     setText("#stat-generations", String(state.generation - 1));
-    setText("#stat-distance", state.championDistance === null ? "—" : formatDistance(state.championDistance));
+    const displayedDistance = state.viewingBestGeneration?.distance ?? state.championDistance;
+    const displayedFitness = state.viewingBestGeneration?.fitness ?? state.championFitness;
+    const displayedNetwork = state.viewingBestGeneration?.network ?? state.champion;
+    setText("#stat-distance", displayedDistance === null ? "—" : formatDistance(displayedDistance));
     setText("#stat-average", state.averageDistance === null ? "—" : formatDistance(state.averageDistance));
-    setText("#best-fitness", state.championFitness === null ? "—" : state.championFitness.toFixed(2));
-    setText("#stat-weights", String(countWeights(state.champion)));
+    setText("#best-fitness", displayedFitness === null ? "—" : displayedFitness.toFixed(2));
+    setText("#stat-weights", String(countWeights(displayedNetwork)));
     setText("#stat-rl-return", state.latestRLReturn === null ? "—" : state.latestRLReturn.toFixed(2));
     setText("#fitness-readout", state.trial ? formatDistance(state.trial.x) : "—");
     setText("#distance-readout", formatDistance(state.trial?.x ?? 0));
+    const displayedGeneration = state.viewingBestGeneration ?? state.bestGenerations.at(-1);
+    const bestGenerationButton = document.querySelector("#best-generation-button");
+    bestGenerationButton.disabled = !displayedGeneration;
+    bestGenerationButton.textContent = `Best of generation: ${displayedGeneration?.generation ?? "—"}`;
+    setText("#creature-label", state.viewingBestGeneration
+      ? `${state.creature.name.toUpperCase()} · GEN ${state.viewingBestGeneration.generation} BEST`
+      : state.creature.name.toUpperCase());
     setText("#evolve-button-title", state.evolving ? "Training…" : state.learningStrategy === "reinforcement" ? "Train creature" : "Evolve generation");
     setText("#evolve-button-description", state.learningStrategy === "reinforcement"
       ? "Improve the current brain with reward-guided practice"
@@ -898,6 +917,8 @@
     state.averageDistance = null;
     state.latestRLReturn = null;
     state.results = [];
+    state.bestGenerations = [];
+    state.viewingBestGeneration = null;
     state.trial = initialTrial();
     state.elapsed = 0;
     state.cameraX = 0;
@@ -906,6 +927,44 @@
     setText("#network-status", "Network is ready for the current creature and layer design.");
     renderCreatureEditor();
     renderLayerControls();
+    renderBestGenerations();
+    refreshStats();
+  }
+
+  function renderBestGenerations() {
+    const list = document.querySelector("#best-generation-list");
+    list.replaceChildren();
+    if (!state.bestGenerations.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-generations";
+      empty.textContent = "Completed generations will be saved here.";
+      list.append(empty);
+      return;
+    }
+
+    for (const result of [...state.bestGenerations].reverse()) {
+      const button = document.createElement("button");
+      button.className = "best-generation-entry";
+      button.type = "button";
+      button.textContent = `Generation ${result.generation} · ${formatDistance(result.distance)} · score ${result.fitness.toFixed(2)}`;
+      button.addEventListener("click", () => {
+        state.viewingBestGeneration = result;
+        state.trial = initialTrial();
+        state.elapsed = 0;
+        state.cameraX = 0;
+        document.querySelector("#best-generations-dialog").close();
+        refreshStats();
+      });
+      list.append(button);
+    }
+  }
+
+  function showCurrentGeneration() {
+    state.viewingBestGeneration = null;
+    state.trial = initialTrial();
+    state.elapsed = 0;
+    state.cameraX = 0;
+    document.querySelector("#best-generations-dialog").close();
     refreshStats();
   }
 
@@ -1105,10 +1164,11 @@
     const frameDelta = Math.min((timestamp - state.lastFrame) / 1000, 0.05);
     state.lastFrame = timestamp;
     const dimensions = resizedCanvas();
-    if (state.playing && state.champion && !state.evolving) {
+    const activeNetwork = state.viewingBestGeneration?.network ?? state.champion;
+    if (state.playing && activeNetwork && !state.evolving) {
       state.accumulator += frameDelta;
       while (state.accumulator >= TIME_STEP) {
-        if (state.elapsed >= TRIAL_LENGTH || physicsStep(state.trial, state.champion, TIME_STEP)) {
+        if (state.elapsed >= TRIAL_LENGTH || physicsStep(state.trial, activeNetwork, TIME_STEP)) {
           state.trial = initialTrial();
           state.elapsed = 0;
           state.cameraX = 0;
@@ -1125,6 +1185,20 @@
 
   async function evolveGeneration() {
     if (state.evolving) return;
+    if (!isCreatureReadyForEvolution()) {
+      state.autoEvolve = false;
+      document.querySelector("#auto-evolve").checked = false;
+      window.location.hash = "#builder";
+      setText("#editor-status", "Build at least two connected bones and connect them with a muscle before evolving.");
+      return;
+    }
+    if (state.generationTimer !== null) {
+      window.clearTimeout(state.generationTimer);
+      state.generationTimer = null;
+    }
+    const generationStartedAt = performance.now();
+    state.lastGenerationStartedAt = generationStartedAt;
+    state.viewingBestGeneration = null;
     state.evolving = true;
     const resumePlayback = state.playing;
     state.playing = false;
@@ -1172,6 +1246,13 @@
       state.trial = initialTrial();
       state.elapsed = 0;
       state.cameraX = 0;
+      state.bestGenerations.push({
+        generation: state.generation,
+        network: cloneNetwork(state.champion),
+        fitness: state.championFitness,
+        distance: state.championDistance,
+      });
+      renderBestGenerations();
       state.generation++;
       state.generationCaption = `${state.generation - 1} ${state.generation === 2 ? "generation" : "generations"} evolved`;
       renderNetworkGraph();
@@ -1186,8 +1267,18 @@
       setEditorEnabled(true);
       if (completed) setText("#sim-status", "LIVE");
       refreshStats();
-      if (completed && state.autoEvolve) window.setTimeout(evolveGeneration, 180);
+      if (completed) scheduleAutomaticGeneration();
     }
+  }
+
+  function scheduleAutomaticGeneration() {
+    if (!state.autoEvolve || state.evolving || state.lastGenerationStartedAt === null) return;
+    if (state.generationTimer !== null) window.clearTimeout(state.generationTimer);
+    const dueAt = state.lastGenerationStartedAt + state.generationDuration * 1000;
+    state.generationTimer = window.setTimeout(() => {
+      state.generationTimer = null;
+      evolveGeneration();
+    }, Math.max(0, dueAt - performance.now()));
   }
 
   for (const tool of ["select", "joint", "bone", "muscle", "delete"]) {
@@ -1384,6 +1475,26 @@
     setText("#network-status", "Current network exported as JSON.");
   });
 
+  function isCreatureReadyForEvolution() {
+    return state.creature.bones.length >= 2 && state.creature.muscles.length > 0 && getMotorBones().length > 0;
+  }
+
+  function startEvolutionFromBuilder() {
+    if (!isCreatureReadyForEvolution()) {
+      window.location.hash = "#builder";
+      setText("#editor-status", "Build at least two connected bones and connect them with a muscle before evolving.");
+      return;
+    }
+    state.viewingBestGeneration = null;
+    state.trial = initialTrial();
+    state.elapsed = 0;
+    state.cameraX = 0;
+    state.autoEvolve = true;
+    document.querySelector("#auto-evolve").checked = true;
+    window.location.hash = "#simulator";
+    evolveGeneration();
+  }
+
   function showPage() {
     const availablePages = ["builder", "network", "simulator"];
     const requestedPage = window.location.hash.slice(1);
@@ -1410,8 +1521,22 @@
   document.querySelector("#evolve-button").addEventListener("click", evolveGeneration);
   document.querySelector("#auto-evolve").addEventListener("change", event => {
     state.autoEvolve = event.target.checked;
-    if (state.autoEvolve && !state.evolving) evolveGeneration();
+    if (!state.autoEvolve && state.generationTimer !== null) {
+      window.clearTimeout(state.generationTimer);
+      state.generationTimer = null;
+    } else if (state.autoEvolve && !state.evolving) evolveGeneration();
   });
+  document.querySelectorAll(".start-evolution").forEach(button => {
+    button.addEventListener("click", startEvolutionFromBuilder);
+  });
+  document.querySelector("#best-generation-button").addEventListener("click", () => {
+    renderBestGenerations();
+    document.querySelector("#best-generations-dialog").showModal();
+  });
+  document.querySelector("#close-best-generations").addEventListener("click", () => {
+    document.querySelector("#best-generations-dialog").close();
+  });
+  document.querySelector("#current-generation-button").addEventListener("click", showCurrentGeneration);
   document.querySelector("#play-toggle").addEventListener("click", event => {
     state.playing = !state.playing;
     setText("#play-icon", state.playing ? "Ⅱ" : "▶");
@@ -1442,6 +1567,10 @@
   setRangeHandlers("#rl-episodes", "#rl-episodes-value", value => {
     state.rlEpisodes = value;
   }, value => String(value));
+  setRangeHandlers("#generation-duration", "#generation-duration-value", value => {
+    state.generationDuration = value;
+    if (state.generationTimer !== null) scheduleAutomaticGeneration();
+  }, value => `${value} sec`);
   document.querySelector("#learning-strategy").addEventListener("change", event => {
     state.learningStrategy = event.target.value;
     state.generationCaption = `${event.target.selectedOptions[0].textContent} selected`;

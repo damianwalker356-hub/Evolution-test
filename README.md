@@ -37,7 +37,7 @@ The Simulation settings include two learning modes. Evolutionary mode is the def
 
 ## Browser Evolution Lab
 
-**[Open the Evolution Lab](https://damianwalker356-hub.github.io/Evolution-test/)** — a standalone browser app with separate Creature Builder, Neural Network, and Simulation & Evolution workspaces. Build a skeleton by placing joints and connecting bones, connect muscles between bones, save designs in the browser, and import/export compatible neural networks as JSON.
+**[Open the Evolution Lab](https://damianwalker356-hub.github.io/Evolution-test/)** — a standalone browser app with separate Creature Builder, Neural Network, and Simulation & Evolution workspaces. Build a skeleton from scratch by placing joints, connecting bones, and wiring muscles; then design or import/export a compatible neural network. Start automatic evolution from the builder, set the time between generations, and replay the best creature from completed generations.
 
 
 ## License

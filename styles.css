@@ -317,3 +317,33 @@ select { font: inherit; }
   .simulation-layout .evolution-panel { display: block; }
   .network-preview-footer { flex-wrap: wrap; }
 }
+
+.builder-heading-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.builder-heading-actions .tool-button { padding: 10px 14px; font-size: 10px; text-decoration: none; }
+.simulator-heading-actions { display: grid; justify-items: end; gap: 8px; flex: 0 0 auto; }
+.simulator-heading-actions .generation-card { width: 172px; }
+.best-generation-button { padding: 8px 11px; border: 1px solid #3c6258; border-radius: 7px; background: #203530; color: var(--mint); font: 9px var(--mono); cursor: pointer; }
+.best-generation-button:hover:not(:disabled) { border-color: var(--mint); background: #29443d; }
+.best-generation-button:disabled { opacity: .55; cursor: default; }
+.generation-duration-control small { display: block; margin-top: 5px; color: #81909c; font-size: 9px; line-height: 1.5; }
+.best-generations-dialog { width: min(520px, calc(100% - 32px)); max-height: min(82vh, 680px); padding: 22px; border: 1px solid #3b4d58; border-radius: 14px; background: #17212b; color: var(--text); box-shadow: 0 24px 80px #0009; }
+.best-generations-dialog::backdrop { background: #081018c9; backdrop-filter: blur(3px); }
+.best-generations-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.best-generations-header .eyebrow { margin-bottom: 5px; color: var(--mint); font: 8px var(--mono); letter-spacing: 1px; }
+.best-generations-dialog .panel-copy { margin-bottom: 14px; }
+.best-generation-list { display: grid; gap: 7px; max-height: 48vh; overflow-y: auto; }
+.best-generation-entry { width: 100%; padding: 11px 12px; border: 1px solid #354550; border-radius: 7px; background: #202d38; color: #d4dee4; text-align: left; font: 10px var(--mono); cursor: pointer; }
+.best-generation-entry:hover { border-color: var(--mint); color: var(--mint); }
+.empty-generations { margin: 0; padding: 18px 12px; border: 1px dashed #3b4b56; border-radius: 7px; color: #91a0ad; text-align: center; font-size: 11px; }
+.current-generation-button { margin-top: 14px; }
+
+@media (max-width: 800px) {
+  .builder-heading-actions { gap: 6px; }
+  .builder-heading-actions .tool-button { padding: 8px 10px; }
+}
+@media (max-width: 560px) {
+  .simulator-heading-actions { gap: 6px; }
+  .simulator-heading-actions .generation-card { width: 130px; min-height: 82px; padding: 10px; }
+  .best-generation-button { max-width: 150px; padding: 7px 8px; font-size: 8px; }
+  .builder-heading-actions .tool-button { padding: 8px; font-size: 9px; }
+}
