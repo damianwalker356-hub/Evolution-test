@@ -106,11 +106,16 @@ export class CreatureTrainer {
 
   // Simulates every creature of the current generation once and creates the
   // next generation. Returns the generation report.
-  async runGeneration() {
+  async runGeneration({ yieldControl } = {}) {
     if (!this.worlds) throw new Error('Trainer not initialized');
+    if (yieldControl !== undefined && typeof yieldControl !== 'function') {
+      throw new TypeError('yieldControl must be a function');
+    }
     const fitness = new Float32Array(this.populationSize);
     const stats = [];
+    const generationNetworks = this.population.networks;
     const batches = Math.ceil(this.populationSize / this.batchSize);
+    let steps = 0;
     for (let batch = 0; batch < batches; batch++) {
       const start = batch * this.batchSize;
       const count = Math.min(this.batchSize, this.populationSize - start);
@@ -124,6 +129,9 @@ export class CreatureTrainer {
         running = false;
         for (let i = 0; i < count; i++) {
           if (this.worlds[i].step()) running = true;
+        }
+        if (yieldControl && ++steps % 25 === 0) {
+          await yieldControl({ batch: batch + 1, batches, steps });
         }
       }
       for (let i = 0; i < count; i++) {
@@ -139,8 +147,10 @@ export class CreatureTrainer {
       .map((s, i) => ({ index: i, stats: s }))
       .sort((a, b) => b.stats.unclampedFitness - a.stats.unclampedFitness);
     const sortedFitness = [...fitness].sort((a, b) => a - b);
+    const bestNetwork = generationNetworks[ranked[0].index].weights.slice();
     const report = {
       generation: this.generation - 1, // the generation that was just simulated
+      bestNetwork,
       fitness: [...fitness],
       ranking: ranked.map(r => r.index), // indices sorted by unclamped fitness
       best: ranked[0],
@@ -150,6 +160,37 @@ export class CreatureTrainer {
     };
     this.history.push(report);
     return report;
+  }
+
+  // Rebuilds the reusable worlds while preserving the evolved population.
+  // Existing worlds stay available if creation of a replacement world fails.
+  async setSeconds(seconds) {
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120) {
+      throw new RangeError('invalid episode length');
+    }
+    if (seconds === this.seconds) return this;
+    if (!this.worlds) {
+      this.seconds = seconds;
+      return this;
+    }
+    const replacements = [];
+    try {
+      for (let i = 0; i < this.batchSize; i++) {
+        replacements.push(await createCreatureWorld(this.factory, this.design, {
+          seconds,
+          intermediateLayers: this.intermediateLayers,
+          physics: this.sharedPhysics,
+        }));
+      }
+    } catch (error) {
+      for (const world of replacements) world.close();
+      throw error;
+    }
+    const previous = this.worlds;
+    this.worlds = replacements;
+    this.seconds = seconds;
+    for (const world of previous) world.close();
+    return this;
   }
 
   // Runs n generations; onProgress(generationReport) is awaited after each.

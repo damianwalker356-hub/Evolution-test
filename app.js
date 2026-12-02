@@ -1,695 +1,711 @@
-"use strict";
+import { getDesign, subscribeDesign } from './browser/editor.mjs';
+import { CreatureTrainer } from './browser/evolution.mjs';
+import { createCreatureWorld } from './browser/creature-world.mjs';
+import { loadPhysXFactory } from './browser/physx-load.mjs';
+import { CreatureNetwork } from './browser/controller.mjs';
+import { createRandom } from './browser/genetics.mjs';
+import { networkLayers, parseNetwork, serializeNetwork } from './browser/network-format.mjs';
 
-(() => {
-  const INPUTS = 8;
-  const OUTPUTS = 2;
-  const MAX_HIDDEN_LAYERS = 4;
-  const MAX_NODES = 12;
-  const TIME_STEP = 1 / 60;
-  const TRIAL_LENGTH = 8;
-  const canvas = document.querySelector("#simulation");
-  const context = canvas.getContext("2d");
-  const layerControls = document.querySelector("#layer-controls");
+const $ = id => document.getElementById(id);
+const MAX_ARCHIVED_GENERATIONS = 100;
+const state = {
+  page: 'builder',
+  design: getDesign(),
+  hiddenLayers: [10],
+  network: null,
+  importedNetwork: false,
+  factoryPromise: null,
+  trainer: null,
+  playbackWorld: null,
+  playbackWeights: null,
+  history: [],
+  selectedGeneration: null,
+  generationSeconds: 4,
+  populationSize: 8,
+  mutationRate: 0.18,
+  training: false,
+  auto: false,
+  playing: true,
+  accumulator: 0,
+  lastFrame: 0,
+  seed: Date.now() >>> 0,
+};
 
-  const state = {
-    body: { legLength: 1.2, bodySize: 1, muscleStrength: 1 },
-    layers: [6],
-    populationSize: 18,
-    mutationRate: 0.18,
-    learningStrategy: "hybrid",
-    learningRate: 0.2,
-    rlEpisodes: 4,
-    latestRLReturn: null,
-    generation: 1,
-    generationCaption: "Ready to evolve",
-    population: [],
-    champion: null,
-    championFitness: null,
-    championDistance: null,
-    results: [],
-    averageDistance: null,
-    trial: null,
-    elapsed: 0,
-    playing: true,
-    evolving: false,
-    autoEvolve: false,
-    lastFrame: 0,
-    accumulator: 0,
-    cameraX: 0,
-  };
+function setPage(page, updateHash = true) {
+  if (!['builder', 'network', 'simulator'].includes(page)) page = 'builder';
+  state.page = page;
+  document.querySelectorAll('.workspace-page').forEach(section => {
+    const active = section.id === `page-${page}`;
+    section.hidden = !active;
+    section.classList.toggle('active', active);
+  });
+  document.querySelectorAll('[data-route]').forEach(button => {
+    if (button.matches('.workspace-nav button')) {
+      button.setAttribute('aria-current', String(button.dataset.route === page ? 'page' : 'false'));
+    }
+  });
+  if (updateHash && location.hash !== `#${page}`) history.replaceState(null, '', `#${page}`);
+  if (page === 'network') renderNetwork();
+  if (page === 'simulator') requestAnimationFrame(drawSimulation);
+}
 
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const randomWeight = () => (Math.random() * 2 - 1) * 0.85;
-  const formatDistance = value => `${Math.max(0, value).toFixed(1)} m`;
+document.addEventListener('click', event => {
+  const route = event.target.closest('[data-route]');
+  if (route) {
+    event.preventDefault();
+    setPage(route.dataset.route);
+  }
+  if (event.target.closest('[data-action="evolve"]')) {
+    event.preventDefault();
+    setPage('simulator');
+    $('auto-evolve').checked = true;
+    void startTraining(true);
+  }
+  if (event.target.closest('[data-best-dialog]') || event.target.closest('#best-generation')) {
+    renderBestList();
+    $('best-dialog').showModal();
+  }
+  if (event.target.closest('[data-close-best]')) $('best-dialog').close();
+});
+window.addEventListener('hashchange', () => setPage(location.hash.slice(1), false));
+setPage(location.hash.slice(1) || 'builder', false);
 
-  function makeNetwork() {
-    const sizes = [INPUTS, ...state.layers, OUTPUTS];
-    return {
-      sizes,
-      weights: sizes.slice(1).map((count, layer) =>
-        Array.from({ length: count }, () =>
-          Array.from({ length: sizes[layer] + 1 }, randomWeight)
-        )
-      ),
+function setProgress(message, error = false) {
+  const output = $('training-progress');
+  output.textContent = message;
+  output.style.color = error ? '#f27c75' : '';
+}
+
+function designReadiness() {
+  if (state.design.joints.length < 3 || state.design.bones.length < 2 || state.design.muscles.length < 1) {
+    throw new Error('Add at least three joints, connect them with two bones, then attach a muscle between two bones.');
+  }
+  networkLayers(state.design, state.hiddenLayers);
+}
+
+function currentNetwork() {
+  const layers = networkLayers(state.design, state.hiddenLayers);
+  if (!state.network || state.network.layers.some((size, index) => size !== layers[index])
+    || state.network.layers.length !== layers.length) {
+    state.network = {
+      layers,
+      weights: new CreatureNetwork(layers, undefined, createRandom(++state.seed)).weights,
     };
+    state.importedNetwork = false;
   }
+  return state.network;
+}
 
-  function cloneNetwork(network) {
-    return { sizes: [...network.sizes], weights: network.weights.map(layer => layer.map(node => [...node])) };
+function closeTrainingResources() {
+  if (state.playbackWorld) {
+    state.playbackWorld.close();
+    state.playbackWorld = null;
   }
-
-  function forward(network, inputs) {
-    let values = inputs;
-    for (const layer of network.weights) {
-      values = layer.map(weights => {
-        let sum = weights[weights.length - 1];
-        for (let i = 0; i < values.length; i++) sum += values[i] * weights[i];
-        return Math.tanh(sum);
-      });
-    }
-    return values;
+  if (state.trainer) {
+    state.trainer.close();
+    state.trainer = null;
   }
+  state.playbackWeights = null;
+}
 
-  function forwardWithCache(network, inputs) {
-    const activations = [inputs];
-    let values = inputs;
-    for (const layer of network.weights) {
-      values = layer.map(weights => {
-        let sum = weights[weights.length - 1];
-        for (let i = 0; i < values.length; i++) sum += values[i] * weights[i];
-        return Math.tanh(sum);
-      });
-      activations.push(values);
-    }
-    return { output: values, activations };
+function resetTraining(message, clearNetwork = false) {
+  if (state.training) return;
+  closeTrainingResources();
+  state.history = [];
+  state.selectedGeneration = null;
+  if (clearNetwork) {
+    state.network = null;
+    state.importedNetwork = false;
   }
+  renderHistory();
+  updateGenerationLabels();
+  $('best-fitness').textContent = '—';
+  $('generation-number').textContent = '—';
+  $('stat-generations').textContent = '0';
+  $('stat-distance').textContent = '—';
+  $('stat-average').textContent = '—';
+  $('distance-readout').textContent = '0.0 m';
+  $('fitness-readout').textContent = 'No generation yet';
+  $('sim-status').classList.remove('running');
+  $('sim-status').querySelector('span').textContent = 'DESIGN READY';
+  $('creature-label').textContent = 'AWAITING EVOLUTION';
+  setProgress(message);
+  drawSimulation();
+}
 
-  function initialTrial() {
-    return { x: 0, vx: 0, bodyAngle: 0, bodyVelocity: 0, hip: [0.03, -0.03], hipVelocity: [0, 0], time: 0 };
-  }
-
-  function readSensors(trial) {
-    return [
-      clamp(trial.bodyAngle, -1.5, 1.5),
-      clamp(trial.bodyVelocity, -4, 4) / 4,
-      Math.sin(trial.hip[0]),
-      Math.sin(trial.hip[1]),
-      clamp(trial.hipVelocity[0], -6, 6) / 6,
-      clamp(trial.hipVelocity[1], -6, 6) / 6,
-      clamp(trial.vx, -4, 4) / 4,
-      Math.sin(trial.time * Math.PI * 2 / 1.7),
-    ];
-  }
-
-  function physicsStep(trial, network, dt, chosenActions = null) {
-    const actions = chosenActions ?? forward(network, readSensors(trial));
-    const legLength = state.body.legLength;
-    const height = legLength * 1.08;
-    const mass = state.body.bodySize;
-    const forces = [0, 0];
-
-    for (let i = 0; i < 2; i++) {
-      const target = actions[i] * 0.82;
-      const torque = clamp((target - trial.hip[i]) * 8 - trial.hipVelocity[i] * 2.4, -8, 8) * state.body.muscleStrength;
-      trial.hipVelocity[i] += torque * dt;
-      trial.hipVelocity[i] *= 0.994;
-      trial.hip[i] = clamp(trial.hip[i] + trial.hipVelocity[i] * dt, -1.18, 1.18);
-
-      const footX = trial.x + (i === 0 ? -0.12 : 0.12) + legLength * Math.sin(trial.hip[i]);
-      const footY = height - legLength * Math.cos(trial.hip[i]);
-      const ground = Math.sin(footX * 1.6) * 0.025 + Math.sin(footX * 0.45) * 0.035;
-      if (footY <= ground + 0.045 && Math.cos(trial.hip[i]) > 0.2) {
-        forces[i] = torque / Math.max(0.35, legLength * Math.cos(trial.hip[i]));
-      }
-    }
-
-    trial.vx += ((forces[0] + forces[1]) / mass - trial.vx * 0.6) * dt;
-    trial.vx = clamp(trial.vx, -2.5, 3.5);
-    trial.x += trial.vx * dt;
-    trial.bodyVelocity += ((forces[1] - forces[0]) * 0.07 - trial.bodyAngle * 1.8 - trial.bodyVelocity * 0.8) * dt;
-    trial.bodyAngle = clamp(trial.bodyAngle + trial.bodyVelocity * dt, -1.5, 1.5);
-    trial.time += dt;
-    return Math.abs(trial.bodyAngle) > 1.35;
-  }
-
-  function evaluate(network) {
-    const trial = initialTrial();
-    let fallen = false;
-    let stabilityPenalty = 0;
-    const steps = Math.round(TRIAL_LENGTH / TIME_STEP);
-    for (let i = 0; i < steps; i++) {
-      fallen = physicsStep(trial, network, TIME_STEP);
-      stabilityPenalty += Math.abs(trial.bodyAngle);
-      if (fallen) break;
-    }
-    const survived = trial.time;
-    const fitness = trial.x + survived * 0.08 - (stabilityPenalty / Math.max(1, survived / TIME_STEP)) * 0.12;
-    return { fitness, distance: Math.max(0, trial.x) };
-  }
-
-  function accumulatePolicyGradient(network, inputs, actions, means, advantage, gradients) {
-    const { activations } = forwardWithCache(network, inputs);
-    let deltas = means.map((mean, index) =>
-      ((actions[index] - mean) / (0.16 * 0.16)) * (1 - mean * mean) * advantage
-    );
-
-    for (let layerIndex = network.weights.length - 1; layerIndex >= 0; layerIndex--) {
-      const layer = network.weights[layerIndex];
-      const previousActivations = activations[layerIndex];
-      const previousDeltas = previousActivations.map((_, inputIndex) =>
-        layer.reduce((sum, node, nodeIndex) =>
-          sum + deltas[nodeIndex] * node[inputIndex], 0
-        ) * (1 - previousActivations[inputIndex] ** 2)
-      );
-
-      for (let nodeIndex = 0; nodeIndex < layer.length; nodeIndex++) {
-        for (let inputIndex = 0; inputIndex < previousActivations.length; inputIndex++) {
-          gradients[layerIndex][nodeIndex][inputIndex] += deltas[nodeIndex] * previousActivations[inputIndex];
-        }
-        gradients[layerIndex][nodeIndex][previousActivations.length] += deltas[nodeIndex];
-      }
-      deltas = previousDeltas;
-    }
-  }
-
-  function randomNormal() {
-    const first = Math.max(Number.EPSILON, Math.random());
-    return Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * Math.random());
-  }
-
-  async function trainWithPolicyGradients(network, episodeCount) {
-    const trajectories = [];
-    let totalReturn = 0;
-    for (let episode = 0; episode < episodeCount; episode++) {
-      const trial = initialTrial();
-      const trajectory = [];
-      let totalReward = 0;
-      const steps = Math.round(TRIAL_LENGTH / TIME_STEP);
-      for (let step = 0; step < steps; step++) {
-        const inputs = readSensors(trial);
-        const means = forward(network, inputs);
-        const actions = means.map(mean => clamp(mean + randomNormal() * 0.16, -1, 1));
-        const previousX = trial.x;
-        const fallen = physicsStep(trial, network, TIME_STEP, actions);
-        const reward = trial.x - previousX + 0.015 * TIME_STEP
-          - Math.abs(trial.bodyAngle) * 0.07 * TIME_STEP
-          - actions.reduce((sum, action) => sum + action * action, 0) * 0.002 * TIME_STEP
-          - (fallen ? 1 : 0);
-        trajectory.push({ inputs, actions, means, reward });
-        totalReward += reward;
-        if (fallen) break;
-      }
-      trajectories.push(trajectory);
-      totalReturn += totalReward;
-      setText("#sim-status", `RL EPISODE ${episode + 1}/${episodeCount}`);
-      if (episode % 2 === 1 || episode + 1 === episodeCount) {
-        await new Promise(resolve => window.requestAnimationFrame(resolve));
-      }
-    }
-
-    const discounted = trajectories.map(trajectory => {
-      const returns = Array(trajectory.length);
-      let value = 0;
-      for (let index = trajectory.length - 1; index >= 0; index--) {
-        value = trajectory[index].reward + 0.99 * value;
-        returns[index] = value;
-      }
-      return returns;
-    });
-    const allReturns = discounted.flat();
-    const meanReturn = allReturns.reduce((sum, value) => sum + value, 0) / Math.max(1, allReturns.length);
-    const variance = allReturns.reduce((sum, value) => sum + (value - meanReturn) ** 2, 0) / Math.max(1, allReturns.length);
-    const returnScale = Math.sqrt(variance) || 1;
-    const gradients = network.weights.map(layer => layer.map(node => node.map(() => 0)));
-    let sampleCount = 0;
-    for (let episode = 0; episode < trajectories.length; episode++) {
-      const trajectory = trajectories[episode];
-      for (let step = 0; step < trajectory.length; step++) {
-        const sample = trajectory[step];
-        const advantage = clamp((discounted[episode][step] - meanReturn) / returnScale, -3, 3);
-        accumulatePolicyGradient(network, sample.inputs, sample.actions, sample.means, advantage, gradients);
-        sampleCount++;
-      }
-    }
-    for (let layerIndex = 0; layerIndex < network.weights.length; layerIndex++) {
-      for (let nodeIndex = 0; nodeIndex < network.weights[layerIndex].length; nodeIndex++) {
-        for (let weightIndex = 0; weightIndex < network.weights[layerIndex][nodeIndex].length; weightIndex++) {
-          const gradient = gradients[layerIndex][nodeIndex][weightIndex] / Math.max(1, sampleCount);
-          network.weights[layerIndex][nodeIndex][weightIndex] = clamp(
-            network.weights[layerIndex][nodeIndex][weightIndex] + state.learningRate * clamp(gradient, -2, 2),
-            -3,
-            3
-          );
-        }
-      }
-    }
-    return { network, averageReturn: totalReturn / episodeCount };
-  }
-
-  function mutate(network) {
-    const child = cloneNetwork(network);
-    for (const layer of child.weights) {
-      for (const node of layer) {
-        for (let i = 0; i < node.length; i++) {
-          if (Math.random() < state.mutationRate) {
-            node[i] = clamp(node[i] + randomWeight() * 0.55, -3, 3);
-          }
-        }
-      }
-    }
-    return child;
-  }
-
-  function breed(ranked) {
-    const next = ranked.slice(0, 2).map(item => cloneNetwork(item.network));
-    const parentPool = ranked.slice(0, Math.max(2, Math.ceil(ranked.length * 0.45)));
-    while (next.length < state.populationSize) {
-      const first = parentPool[Math.floor(Math.random() * parentPool.length)].network;
-      const second = parentPool[Math.floor(Math.random() * parentPool.length)].network;
-      const child = cloneNetwork(first);
-      for (let l = 0; l < child.weights.length; l++) {
-        for (let n = 0; n < child.weights[l].length; n++) {
-          for (let w = 0; w < child.weights[l][n].length; w++) {
-            if (Math.random() < 0.5) child.weights[l][n][w] = second.weights[l][n][w];
-          }
-        }
-      }
-      next.push(mutate(child));
-    }
-    return next;
-  }
-
-  function setText(selector, text) {
-    document.querySelector(selector).textContent = text;
-  }
-
-  function countWeights(network) {
-    return network ? network.weights.reduce((total, layer) => total + layer.reduce((sum, node) => sum + node.length, 0), 0) : 0;
-  }
-
-  function refreshStats() {
-    setText("#generation-number", String(state.generation).padStart(2, "0"));
-    setText("#generation-caption", state.evolving ? "Training…" : state.generationCaption);
-    setText("#stat-generations", String(state.generation - 1));
-    setText("#stat-distance", state.championDistance === null ? "—" : formatDistance(state.championDistance));
-    setText("#stat-average", state.averageDistance === null ? "—" : formatDistance(state.averageDistance));
-    setText("#best-fitness", state.championFitness === null ? "—" : state.championFitness.toFixed(2));
-    setText("#stat-weights", String(countWeights(state.champion)));
-    setText("#stat-rl-return", state.latestRLReturn === null ? "—" : state.latestRLReturn.toFixed(2));
-    setText("#fitness-readout", state.trial ? formatDistance(state.trial.x) : "—");
-    setText("#distance-readout", formatDistance(state.trial?.x ?? 0));
-    setText("#evolve-button-title", state.evolving ? "Training…" : state.learningStrategy === "reinforcement" ? "Train creature" : "Evolve generation");
-    setText("#evolve-button-description", state.learningStrategy === "reinforcement"
-      ? "Improve the current brain with reward-guided practice"
-      : "Evaluate the population and breed the next generation");
-    document.querySelector("#evolve-button").disabled = state.evolving;
-  }
-
-  function updateStrategyControls() {
-    const reinforcementOnly = state.learningStrategy === "reinforcement";
-    document.querySelectorAll(".evolution-only").forEach(control => { control.hidden = reinforcementOnly; });
-    document.querySelectorAll(".reinforcement-only").forEach(control => { control.hidden = state.learningStrategy === "evolution"; });
-    const descriptions = {
-      hybrid: "Selection, crossover, mutation, and policy-gradient fine-tuning work together.",
-      evolution: "The best runners reproduce; crossover and mutation explore new neural strategies.",
-      reinforcement: "A reward-guided policy gradient updates the current brain through practice episodes.",
-    };
-    const panelDescriptions = {
-      hybrid: ["The strongest performers are bred, then the champion gets reward-guided practice.", "Small changes, new strategies", "Mutation and reward-guided practice both shape the next generation."],
-      evolution: ["The strongest performers pass their weights to the next generation. Mutation brings new ideas.", "Small changes, new strategies", "Mutation tweaks network weights to explore new movement strategies."],
-      reinforcement: ["The current network learns from forward progress, balance, survival, and effort rewards.", "Practice shapes behavior", "Policy gradients reinforce actions that lead to higher episode rewards."],
-    };
-    setText("#strategy-description", descriptions[state.learningStrategy]);
-    setText("#evolution-copy", panelDescriptions[state.learningStrategy][0]);
-    setText("#insight-title", panelDescriptions[state.learningStrategy][1]);
-    setText("#insight-copy", panelDescriptions[state.learningStrategy][2]);
-  }
-
-  function renderLayerControls() {
-    layerControls.replaceChildren();
-    const layerDescriptors = [
-      { label: "INPUT · 8 sensors", fixed: true },
-      ...state.layers.map((size, index) => ({ label: `HIDDEN ${index + 1}`, size, index })),
-      { label: "OUTPUT · 2 motors", fixed: true },
-    ];
-    for (const layer of layerDescriptors) {
-      const row = document.createElement("label");
-      row.className = "layer-row";
-      const name = document.createElement("span");
-      name.textContent = layer.label;
-      row.append(name);
-      if (!layer.fixed) {
-        const input = document.createElement("input");
-        input.type = "number";
-        input.min = "1";
-        input.max = String(MAX_NODES);
-        input.step = "1";
-        input.value = String(layer.size);
-        input.setAttribute("aria-label", `${layer.label} neuron count`);
-        input.addEventListener("change", () => {
-          const value = Number.parseInt(input.value, 10);
-          if (!Number.isFinite(value)) {
-            input.value = String(state.layers[layer.index]);
-            return;
-          }
-          state.layers[layer.index] = clamp(value, 1, MAX_NODES);
-          resetPopulation("Network changed — fresh population ready");
-        });
-        row.append(input);
-      }
-      layerControls.append(row);
-    }
-    document.querySelector("#add-layer").disabled = state.layers.length >= MAX_HIDDEN_LAYERS;
-    renderNetworkGraph();
-  }
-
-  function renderNetworkGraph() {
-    const graph = document.querySelector("#network-graph");
-    const sizes = [4, ...state.layers.map(size => Math.min(size, 5)), 2];
-    const width = 300;
-    const height = Math.max(102, Math.max(...sizes) * 17 + 20);
-    const columns = sizes.length;
-    const xAt = column => 18 + (width - 36) * column / Math.max(1, columns - 1);
-    const yAt = (row, count) => (height - (count - 1) * 17) / 2 + row * 17;
-    const colors = [ "#70a9ff", "#78e1be", "#ff9879" ];
-    let svg = `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">`;
-    for (let column = 0; column < sizes.length - 1; column++) {
-      const sourceCount = sizes[column];
-      const targetCount = sizes[column + 1];
-      for (let from = 0; from < sourceCount; from++) {
-        for (let to = 0; to < targetCount; to++) {
-          const weight = state.champion?.weights[column]?.[to]?.[from] ?? 0;
-          const color = weight >= 0 ? "#78e1be" : "#ff9879";
-          svg += `<line x1="${xAt(column)}" y1="${yAt(from, sourceCount)}" x2="${xAt(column + 1)}" y2="${yAt(to, targetCount)}" stroke="${color}" stroke-opacity="${state.champion ? 0.12 + Math.abs(weight) * 0.18 : 0.14}" stroke-width="${state.champion ? 0.45 + Math.abs(weight) * 0.38 : 0.6}"/>`;
-        }
-      }
-    }
-    for (let column = 0; column < sizes.length; column++) {
-      const color = column === 0 ? colors[0] : column === sizes.length - 1 ? colors[2] : colors[1];
-      for (let row = 0; row < sizes[column]; row++) {
-        svg += `<circle cx="${xAt(column)}" cy="${yAt(row, sizes[column])}" r="3.1" fill="#192632" stroke="${color}" stroke-width="1.5"/>`;
-      }
-      if (state.layers[column - 1] > 5 && column > 0 && column < sizes.length - 1) {
-        svg += `<text x="${xAt(column)}" y="${height - 5}" text-anchor="middle" fill="#81909c" font-size="8">+${state.layers[column - 1] - 5}</text>`;
-      }
-    }
-    svg += "</svg>";
-    graph.innerHTML = svg;
-  }
-
-  function resetPopulation(message) {
-    if (state.evolving) return;
-    state.population = Array.from({ length: state.populationSize }, makeNetwork);
-    state.generation = 1;
-    state.champion = state.population[0];
-    state.championFitness = null;
-    state.championDistance = null;
-    state.averageDistance = null;
-    state.latestRLReturn = null;
-    state.results = [];
-    state.trial = initialTrial();
-    state.elapsed = 0;
-    state.cameraX = 0;
-    state.generationCaption = message;
-    setText("#generation-caption", message);
-    renderLayerControls();
-    refreshStats();
-  }
-
-  function setEditorEnabled(enabled) {
-    document.querySelectorAll(".design-panel input, .evolution-panel input, .evolution-panel select, #add-layer").forEach(control => {
-      control.disabled = !enabled;
-    });
-  }
-
-  function updateRange(input, output, formatter = value => value) {
-    const range = document.querySelector(input);
-    const value = Number(range.value);
-    range.style.setProperty("--range-fill", `${((value - Number(range.min)) / (Number(range.max) - Number(range.min))) * 100}%`);
-    setText(output, formatter(value));
-  }
-
-  function setRangeHandlers(selector, output, callback, formatter) {
-    const input = document.querySelector(selector);
-    const update = () => {
-      updateRange(selector, output, formatter);
-      callback(Number(input.value));
-    };
-    input.addEventListener("input", update);
-    updateRange(selector, output, formatter);
-  }
-
-  function resizedCanvas() {
-    const bounds = canvas.getBoundingClientRect();
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(1, Math.round(bounds.width * ratio));
-    const height = Math.max(1, Math.round(bounds.height * ratio));
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    }
-    return { width: bounds.width, height: bounds.height };
-  }
-
-  function drawCreature(width, height) {
-    const trial = state.trial ?? initialTrial();
-    const groundY = height * 0.76;
-    const scale = Math.min(width / 7.4, height / 3.6) * 0.84;
-    const centerX = width * 0.48;
-    const cameraTarget = trial.x * scale;
-    state.cameraX += (cameraTarget - state.cameraX) * 0.06;
-    const bodyX = centerX + trial.x * scale - state.cameraX;
-    const bodyY = groundY - state.body.legLength * 1.08 * scale;
-    const size = state.body.bodySize;
-    const groundAt = x => Math.sin(x / scale * 1.6) * 0.025 * scale + Math.sin(x / scale * 0.45) * 0.035 * scale;
-
-    context.clearRect(0, 0, width, height);
-    const sky = context.createLinearGradient(0, 0, 0, height);
-    sky.addColorStop(0, "#1a2934");
-    sky.addColorStop(1, "#17242e");
-    context.fillStyle = sky;
-    context.fillRect(0, 0, width, height);
-    context.strokeStyle = "#293945";
-    context.lineWidth = 1;
-    for (let i = 0; i < 9; i++) {
-      const x = ((i * 90 - state.cameraX * 0.22) % (width + 90) + width + 90) % (width + 90);
-      context.beginPath();
-      context.arc(x, height * 0.25, 1.2, 0, Math.PI * 2);
-      context.stroke();
-    }
-
-    context.beginPath();
-    context.moveTo(0, groundY + groundAt(-state.cameraX) + 1);
-    for (let x = 0; x <= width; x += 3) {
-      context.lineTo(x, groundY + groundAt((x - bodyX + centerX + state.cameraX)) + 1);
-    }
-    context.lineTo(width, height);
-    context.lineTo(0, height);
-    context.closePath();
-    context.fillStyle = "#22332f";
-    context.fill();
-    context.beginPath();
-    for (let x = 0; x <= width; x += 3) {
-      const y = groundY + Math.sin((x - bodyX + centerX) / scale * 1.6) * 0.025 * scale + Math.sin((x - bodyX + centerX) / scale * 0.45) * 0.035 * scale;
-      if (x === 0) context.moveTo(x, y); else context.lineTo(x, y);
-    }
-    context.strokeStyle = "#78e1be";
-    context.globalAlpha = 0.5;
-    context.lineWidth = 1.5;
-    context.stroke();
-    context.globalAlpha = 1;
-
-    context.save();
-    context.translate(bodyX, bodyY);
-    context.rotate(trial.bodyAngle);
-    const hipOffset = 12 * size;
-    const legLength = state.body.legLength * scale;
-    for (let i = 0; i < 2; i++) {
-      const hipX = i === 0 ? -hipOffset : hipOffset;
-      const angle = trial.hip[i];
-      const kneeX = hipX + Math.sin(angle) * legLength * 0.52;
-      const kneeY = Math.cos(angle) * legLength * 0.52;
-      const footX = hipX + Math.sin(angle) * legLength;
-      const footY = Math.cos(angle) * legLength;
-      context.strokeStyle = i === 0 ? "#71aaff" : "#78e1be";
-      context.lineWidth = 8 * size;
-      context.lineCap = "round";
-      context.beginPath();
-      context.moveTo(hipX, 4 * size);
-      context.lineTo(kneeX, kneeY);
-      context.lineTo(footX, footY);
-      context.stroke();
-      context.fillStyle = "#dce9e7";
-      for (const [x, y, radius] of [[hipX, 4 * size, 4.5], [kneeX, kneeY, 3.3]]) {
-        context.beginPath();
-        context.arc(x, y, radius * size, 0, Math.PI * 2);
-        context.fill();
-      }
-    }
-    const torsoWidth = 38 * size;
-    const torsoHeight = 17 * size;
-    context.fillStyle = "#e7f2ef";
-    context.beginPath();
-    context.roundRect(-torsoWidth / 2, -torsoHeight / 2, torsoWidth, torsoHeight, 8 * size);
-    context.fill();
-    context.fillStyle = "#78e1be";
-    context.beginPath();
-    context.arc(torsoWidth / 2 - 5 * size, -1 * size, 2.3 * size, 0, Math.PI * 2);
-    context.fill();
-    context.restore();
-
-    context.fillStyle = "#72808a";
-    context.font = "10px 'DM Mono', monospace";
-    context.fillText("−2 m", 12, groundY + 22);
-    context.textAlign = "right";
-    context.fillText("+2 m", width - 12, groundY + 22);
-    context.textAlign = "left";
-  }
-
-  function tick(timestamp) {
-    if (!state.lastFrame) state.lastFrame = timestamp;
-    const frameDelta = Math.min((timestamp - state.lastFrame) / 1000, 0.05);
-    state.lastFrame = timestamp;
-    const dimensions = resizedCanvas();
-    if (state.playing && state.champion && !state.evolving) {
-      state.accumulator += frameDelta;
-      while (state.accumulator >= TIME_STEP) {
-        if (state.elapsed >= TRIAL_LENGTH || physicsStep(state.trial, state.champion, TIME_STEP)) {
-          state.trial = initialTrial();
-          state.elapsed = 0;
-          state.cameraX = 0;
-        } else {
-          state.elapsed += TIME_STEP;
-        }
-        state.accumulator -= TIME_STEP;
-      }
-    }
-    drawCreature(dimensions.width, dimensions.height);
-    if (Math.floor(timestamp / 250) !== Math.floor((timestamp - frameDelta * 1000) / 250)) refreshStats();
-    window.requestAnimationFrame(tick);
-  }
-
-  async function evolveGeneration() {
-    if (state.evolving) return;
-    state.evolving = true;
-    const resumePlayback = state.playing;
-    state.playing = false;
-    let completed = false;
-    setEditorEnabled(false);
-    refreshStats();
+subscribeDesign(design => {
+  if (state.training) return;
+  state.design = design;
+  const network = state.network;
+  let clearNetwork = false;
+  if (network) {
     try {
-      if (state.learningStrategy === "reinforcement") {
-        const trained = await trainWithPolicyGradients(cloneNetwork(state.champion), state.rlEpisodes);
-        const result = evaluate(trained.network);
-        state.champion = trained.network;
-        state.championFitness = result.fitness;
-        state.championDistance = result.distance;
-        state.averageDistance = result.distance;
-        state.latestRLReturn = trained.averageReturn;
-        state.results = [{ network: trained.network, ...result }];
-        state.population = Array.from({ length: state.populationSize }, () => cloneNetwork(trained.network));
-      } else {
-        const ranked = [];
-        for (let index = 0; index < state.population.length; index += 4) {
-          const batch = state.population.slice(index, index + 4);
-          for (const network of batch) ranked.push({ network, ...evaluate(network) });
-          setText("#sim-status", `EVALUATING ${Math.min(index + batch.length, state.population.length)}/${state.population.length}`);
-          await new Promise(resolve => window.requestAnimationFrame(resolve));
-        }
-        ranked.sort((a, b) => b.fitness - a.fitness);
-        if (state.learningStrategy === "hybrid") {
-          const trained = await trainWithPolicyGradients(cloneNetwork(ranked[0].network), state.rlEpisodes);
-          state.latestRLReturn = trained.averageReturn;
-          const refined = { network: trained.network, ...evaluate(trained.network) };
-          if (refined.fitness > ranked[0].fitness) ranked[0] = refined;
-          ranked.sort((a, b) => b.fitness - a.fitness);
-        }
-        state.results = ranked;
-        state.averageDistance = ranked.reduce((sum, item) => sum + item.distance, 0) / ranked.length;
-        const winner = ranked[0];
-        state.champion = winner.network;
-        state.championFitness = winner.fitness;
-        state.championDistance = winner.distance;
-        await new Promise(resolve => window.requestAnimationFrame(resolve));
-        state.population = breed(ranked);
-        if (state.learningStrategy === "hybrid") state.population[0] = cloneNetwork(winner.network);
-      }
-
-      state.trial = initialTrial();
-      state.elapsed = 0;
-      state.cameraX = 0;
-      state.generation++;
-      state.generationCaption = `${state.generation - 1} ${state.generation === 2 ? "generation" : "generations"} evolved`;
-      renderNetworkGraph();
-      completed = true;
-    } catch (error) {
-      console.error("Creature training failed:", error);
-      state.generationCaption = "Training failed — see browser console";
-      setText("#sim-status", "TRAINING FAILED");
-    } finally {
-      state.evolving = false;
-      state.playing = resumePlayback;
-      setEditorEnabled(true);
-      if (completed) setText("#sim-status", "LIVE");
-      refreshStats();
-      if (completed && state.autoEvolve) window.setTimeout(evolveGeneration, 180);
+      const expected = networkLayers(design, state.hiddenLayers);
+      clearNetwork = expected.length !== network.layers.length
+        || expected.some((size, index) => size !== network.layers[index]);
+    } catch {
+      clearNetwork = true;
     }
   }
+  resetTraining('Creature design changed. Start a new evolution run when ready.', clearNetwork);
+  $('sim-creature-name').textContent = design.name || 'Your creature';
+  renderNetwork();
+});
 
-  document.querySelector("#add-layer").addEventListener("click", () => {
-    if (state.layers.length >= MAX_HIDDEN_LAYERS) return;
-    state.layers.push(4);
-    resetPopulation("Network changed — fresh population ready");
+function setEditorLocked(locked) {
+  document.querySelectorAll('[data-tool], #name, #undo, #redo, #fit, #zoomIn, #zoomOut, #gear, #help, #new, #example, #save, #restore, #import, #export, #add-layer, #remove-layer, #import-network-button, #network-file, #export-network').forEach(control => {
+    control.disabled = locked;
   });
+  $('view').style.pointerEvents = locked ? 'none' : '';
+  $('properties').querySelectorAll('input').forEach(input => { input.disabled = locked; });
+  document.querySelectorAll('.layer-control input').forEach(input => { input.disabled = locked; });
+  document.querySelectorAll('.control-row input').forEach(input => {
+    if (input.id !== 'auto-evolve') input.disabled = locked;
+  });
+  document.querySelectorAll('[data-action="evolve"]').forEach(button => { button.disabled = locked; });
+}
 
-  document.querySelector("#evolve-button").addEventListener("click", evolveGeneration);
-  document.querySelector("#auto-evolve").addEventListener("change", event => {
-    state.autoEvolve = event.target.checked;
-    if (state.autoEvolve && !state.evolving) evolveGeneration();
+function renderNetwork() {
+  const host = $('layer-controls');
+  if (!host) return;
+  host.replaceChildren();
+  state.hiddenLayers.forEach((size, index) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'layer-control';
+    const label = document.createElement('label');
+    label.htmlFor = `hidden-layer-${index}`;
+    label.textContent = `Hidden layer ${index + 1} · ${size} nodes`;
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '1';
+    slider.max = '64';
+    slider.step = '1';
+    slider.value = String(size);
+    slider.id = label.htmlFor;
+    slider.disabled = state.training;
+    slider.addEventListener('input', () => {
+      label.textContent = `Hidden layer ${index + 1} · ${slider.value} nodes`;
+      state.hiddenLayers[index] = Number(slider.value);
+      drawNetworkGraph();
+    });
+    slider.addEventListener('change', () => {
+      if (state.training) return;
+      state.network = null;
+      state.importedNetwork = false;
+      resetTraining('Network architecture changed. Previous generations were cleared.', true);
+      renderNetwork();
+    });
+    wrap.append(label, slider);
+    host.append(wrap);
   });
-  document.querySelector("#play-toggle").addEventListener("click", event => {
-    state.playing = !state.playing;
-    setText("#play-icon", state.playing ? "Ⅱ" : "▶");
-    event.currentTarget.setAttribute("aria-label", state.playing ? "Pause simulation" : "Play simulation");
-    event.currentTarget.title = state.playing ? "Pause simulation" : "Play simulation";
-  });
-  document.querySelector("#reset-simulation").addEventListener("click", () => {
-    state.trial = initialTrial();
-    state.elapsed = 0;
-    state.cameraX = 0;
-  });
+  $('add-layer').disabled = state.training || state.hiddenLayers.length >= 4;
+  $('remove-layer').disabled = state.training || state.hiddenLayers.length === 0;
+  drawNetworkGraph();
+}
 
-  const updateBody = (key, value) => {
-    state.body[key] = value;
-    resetPopulation("Body changed — fresh population ready");
+function drawNetworkGraph() {
+  const graph = $('network-graph');
+  if (!graph) return;
+  let layers;
+  try { layers = networkLayers(state.design, state.hiddenLayers); }
+  catch { layers = [11, ...state.hiddenLayers, 1]; }
+  const width = Math.max(550, graph.clientWidth || 700);
+  const height = 245;
+  const columns = layers.map((count, index) => {
+    const visible = Math.min(count, 9);
+    const x = 56 + index * (width - 112) / Math.max(1, layers.length - 1);
+    const gap = Math.min(20, 148 / Math.max(1, visible - 1));
+    return Array.from({ length: visible }, (_, item) => ({
+      x,
+      y: height / 2 + (item - (visible - 1) / 2) * gap,
+      color: index === 0 ? '#6ccee0' : index === layers.length - 1 ? '#f0ad72' : '#c4f06b',
+    }));
+  });
+  const links = [];
+  for (let layer = 0; layer < columns.length - 1; layer++) {
+    for (const left of columns[layer]) for (const right of columns[layer + 1]) {
+      links.push(`<line x1="${left.x}" y1="${left.y}" x2="${right.x}" y2="${right.y}" stroke="#48564f" stroke-opacity=".42" stroke-width="1"/>`);
+    }
+  }
+  const nodes = columns.flatMap(column => column.map(node =>
+    `<circle cx="${node.x}" cy="${node.y}" r="5" fill="${node.color}" stroke="#0d1318" stroke-width="2"/>`));
+  const labels = layers.map((count, index) => {
+    const x = columns[index][0].x;
+    const text = index === 0 ? 'SENSORS' : index === layers.length - 1 ? 'MUSCLES + RAY' : `HIDDEN ${index}`;
+    return `<text x="${x}" y="226" fill="#84939a" font-size="9" text-anchor="middle" font-family="monospace">${text} · ${count}</text>`;
+  });
+  graph.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${links.join('')}${nodes.join('')}${labels.join('')}</svg>`;
+  const outputCount = Math.max(0, layers[layers.length - 1] - 1);
+  $('network-summary').textContent = `11 sensor inputs · ${outputCount} muscle controls · 1 ray-angle output`;
+}
+
+$('add-layer').addEventListener('click', () => {
+  if (state.training || state.hiddenLayers.length >= 4) return;
+  state.hiddenLayers.push(8);
+  state.network = null;
+  state.importedNetwork = false;
+  resetTraining('Network architecture changed. Previous generations were cleared.', true);
+  renderNetwork();
+});
+$('remove-layer').addEventListener('click', () => {
+  if (state.training || state.hiddenLayers.length === 0) return;
+  state.hiddenLayers.pop();
+  state.network = null;
+  state.importedNetwork = false;
+  resetTraining('Network architecture changed. Previous generations were cleared.', true);
+  renderNetwork();
+});
+
+function downloadText(filename, text, type = 'application/json') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+$('import-network-button').addEventListener('click', () => $('network-file').click());
+$('network-file').addEventListener('change', async () => {
+  const file = $('network-file').files[0];
+  try {
+    if (!file) return;
+    if (state.training) throw new Error('Wait for the current generation to finish before importing a network.');
+    const imported = parseNetwork(await file.text(), state.design);
+    resetTraining('Imported network. Its first generation will start from these weights.');
+    state.hiddenLayers = imported.layers.slice(1, -1);
+    state.network = imported;
+    state.importedNetwork = true;
+    $('network-status').textContent = `Imported ${imported.layers.join(' → ')} with ${imported.weights.length.toLocaleString()} weights.`;
+    renderNetwork();
+  } catch (error) {
+    $('network-status').textContent = `Import failed: ${error.message}`;
+  } finally {
+    $('network-file').value = '';
+  }
+});
+$('export-network').addEventListener('click', () => {
+  try {
+    const network = currentNetwork();
+    downloadText('creature-network.json', serializeNetwork(network.layers, network.weights, state.design));
+    $('network-status').textContent = `Exported ${network.weights.length.toLocaleString()} network weights.`;
+  } catch (error) {
+    $('network-status').textContent = `Export failed: ${error.message}`;
+  }
+});
+
+function updateGenerationLabels() {
+  const generation = state.history.at(-1)?.generation;
+  const label = generation ? `#${generation}` : '—';
+  $('best-generation-number').textContent = label;
+  $('best-generation').title = generation ? `Best of generation: ${generation}` : 'No completed generations yet';
+  $('best-generation').setAttribute('aria-label', generation ? `Best of generation: ${generation}` : 'No completed generations yet');
+}
+
+function renderHistory() {
+  const host = $('generation-history');
+  host.replaceChildren();
+  if (!state.history.length) {
+    const empty = document.createElement('p');
+    empty.className = 'small muted';
+    empty.textContent = 'Your champions will appear here.';
+    host.append(empty);
+    renderBestList();
+    return;
+  }
+  for (const report of [...state.history].reverse()) {
+    const button = document.createElement('button');
+    button.className = 'history-item';
+    button.type = 'button';
+    button.setAttribute('aria-current', String(state.selectedGeneration === report.generation));
+    const name = document.createElement('span');
+    name.textContent = `Generation ${report.generation}`;
+    const score = document.createElement('strong');
+    score.textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m`;
+    button.append(name, score);
+    button.addEventListener('click', () => { void viewGeneration(report.generation); });
+    host.append(button);
+  }
+  renderBestList();
+}
+
+function renderBestList() {
+  const host = $('best-list');
+  if (!host) return;
+  host.replaceChildren();
+  if (!state.history.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'Complete a generation to archive its best creature.';
+    host.append(empty);
+    return;
+  }
+  for (const report of [...state.history].reverse()) {
+    const row = document.createElement('div');
+    row.className = 'best-row';
+    const title = document.createElement('strong');
+    title.textContent = `Generation ${report.generation}`;
+    const score = document.createElement('span');
+    score.textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m · ${(report.best.stats.fitness * 100).toFixed(1)}%`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Replay';
+    button.addEventListener('click', () => {
+      $('best-dialog').close();
+      void viewGeneration(report.generation);
+    });
+    row.append(title, score, button);
+    host.append(row);
+  }
+}
+
+async function createPlayback(weights) {
+  if (!state.trainer || !state.trainer.sharedPhysics) throw new Error('Evolution engine is not initialized.');
+  if (state.playbackWorld) {
+    state.playbackWorld.close();
+    state.playbackWorld = null;
+  }
+  state.playbackWorld = await createCreatureWorld(await getFactory(), state.design, {
+    seconds: state.generationSeconds,
+    intermediateLayers: state.hiddenLayers,
+    physics: state.trainer.sharedPhysics,
+  });
+  state.playbackWeights = Float32Array.from(weights);
+  state.playbackWorld.reset(state.playbackWeights);
+  state.accumulator = 0;
+}
+
+async function viewGeneration(generation) {
+  if (state.training) {
+    setProgress('Wait for the current generation to finish before changing playback.');
+    return;
+  }
+  const report = state.history.find(item => item.generation === generation);
+  if (!report) return;
+  try {
+    state.selectedGeneration = generation;
+    await createPlayback(report.bestNetwork);
+    $('creature-label').textContent = `BEST OF GENERATION ${generation}`;
+    $('generation-number').textContent = String(generation).padStart(2, '0');
+    $('best-fitness').textContent = `${(report.best.stats.fitness * 100).toFixed(1)}%`;
+    $('fitness-readout').textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m · fitness ${(report.best.stats.fitness * 100).toFixed(1)}%`;
+    $('sim-status').classList.add('running');
+    $('sim-status').querySelector('span').textContent = 'REPLAYING CHAMPION';
+    renderHistory();
+    setPage('simulator');
+    drawSimulation();
+  } catch (error) {
+    setProgress(`Could not replay generation ${generation}: ${error.message}`, true);
+  }
+}
+
+async function getFactory() {
+  if (!state.factoryPromise) state.factoryPromise = loadPhysXFactory();
+  return state.factoryPromise;
+}
+
+async function ensureTrainer() {
+  if (state.trainer) return state.trainer;
+  designReadiness();
+  const network = currentNetwork();
+  const trainer = new CreatureTrainer({
+    factory: await getFactory(),
+    design: state.design,
+    populationSize: state.populationSize,
+    seconds: state.generationSeconds,
+    intermediateLayers: state.hiddenLayers,
+    seed: ++state.seed,
+    mutationRate: state.mutationRate,
+  });
+  state.trainer = trainer;
+  try {
+    await trainer.init();
+    if (network.weights.length !== trainer.population.networks[0].weights.length) {
+      throw new Error('Network architecture does not match the creature trainer.');
+    }
+    trainer.population.networks[0].weights.set(network.weights);
+    await createPlayback(network.weights);
+    return trainer;
+  } catch (error) {
+    if (state.playbackWorld) {
+      state.playbackWorld.close();
+      state.playbackWorld = null;
+    }
+    trainer.close();
+    state.trainer = null;
+    throw error;
+  }
+}
+
+function archiveGeneration(report) {
+  const champion = {
+    ...report,
+    bestNetwork: report.bestNetwork.slice(),
   };
-  setRangeHandlers("#leg-length", "#leg-length-value", value => updateBody("legLength", value), value => value.toFixed(1));
-  setRangeHandlers("#body-size", "#body-size-value", value => updateBody("bodySize", value), value => value.toFixed(1));
-  setRangeHandlers("#motor-strength", "#motor-strength-value", value => updateBody("muscleStrength", value), value => value.toFixed(1));
-  setRangeHandlers("#population-size", "#population-size-value", value => {
-    state.populationSize = value;
-    resetPopulation("Population changed — ready to evolve");
-  }, value => String(value));
-  setRangeHandlers("#mutation-rate", "#mutation-rate-value", value => {
-    state.mutationRate = value / 100;
-  }, value => `${value}%`);
-  setRangeHandlers("#learning-rate", "#learning-rate-value", value => {
-    state.learningRate = value;
-  }, value => value.toFixed(2));
-  setRangeHandlers("#rl-episodes", "#rl-episodes-value", value => {
-    state.rlEpisodes = value;
-  }, value => String(value));
-  document.querySelector("#learning-strategy").addEventListener("change", event => {
-    state.learningStrategy = event.target.value;
-    state.generationCaption = `${event.target.selectedOptions[0].textContent} selected`;
-    updateStrategyControls();
-    refreshStats();
-  });
+  state.history.push(champion);
+  if (state.history.length > MAX_ARCHIVED_GENERATIONS) state.history.shift();
+  if (state.trainer.history.length > MAX_ARCHIVED_GENERATIONS) state.trainer.history.shift();
+  state.selectedGeneration = report.generation;
+  state.network = { layers: networkLayers(state.design, state.hiddenLayers), weights: champion.bestNetwork.slice() };
+  state.importedNetwork = false;
+  state.playbackWeights = champion.bestNetwork.slice();
+  if (state.playbackWorld) state.playbackWorld.reset(state.playbackWeights);
+  $('creature-label').textContent = `BEST OF GENERATION ${report.generation}`;
+  $('generation-number').textContent = String(report.generation).padStart(2, '0');
+  $('best-fitness').textContent = `${(report.best.stats.fitness * 100).toFixed(1)}%`;
+  $('fitness-readout').textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m · fitness ${(report.best.stats.fitness * 100).toFixed(1)}%`;
+  $('stat-generations').textContent = String(report.generation);
+  $('stat-distance').textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m`;
+  $('stat-average').textContent = `${(report.average * 100).toFixed(1)}%`;
+  $('sim-status').classList.add('running');
+  $('sim-status').querySelector('span').textContent = 'GENERATION COMPLETE';
+  $('network-status').textContent = `Best network from generation ${report.generation} is ready to export.`;
+  updateGenerationLabels();
+  renderHistory();
+  drawNetworkGraph();
+  drawSimulation();
+}
 
-  updateStrategyControls();
-  renderLayerControls();
-  resetPopulation("Ready to evolve");
-  window.addEventListener("resize", () => resizedCanvas());
-  window.requestAnimationFrame(tick);
-})();
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+async function startTraining(continueAutomatically) {
+  if (state.training) {
+    state.auto = continueAutomatically;
+    return;
+  }
+  try { designReadiness(); }
+  catch (error) {
+    setProgress(error.message, true);
+    setPage('builder');
+    return;
+  }
+  state.training = true;
+  state.auto = continueAutomatically;
+  $('auto-evolve').checked = continueAutomatically;
+  setEditorLocked(true);
+  $('evolve-button-title').textContent = 'Stop after this generation';
+  $('sim-status').classList.add('running');
+  $('sim-status').querySelector('span').textContent = 'INITIALIZING PHYSX';
+  setProgress('Loading PhysX and preparing the creature population…');
+  try {
+    const trainer = await ensureTrainer();
+    do {
+      const report = await trainer.runGeneration({
+        yieldControl: async progress => {
+          setProgress(`Generation ${trainer.generation} · batch ${progress.batch}/${progress.batches} · ${progress.steps} physics steps`);
+          await nextFrame();
+        },
+      });
+      archiveGeneration(report);
+      setProgress(`Generation ${report.generation} complete · best distance ${report.best.stats.horizontalDistance.toFixed(2)} m.`);
+      if (!state.auto) break;
+      await new Promise(resolve => setTimeout(resolve, 350));
+    } while (state.auto);
+  } catch (error) {
+    setProgress(`Evolution stopped: ${error.message}`, true);
+    $('sim-status').classList.remove('running');
+    $('sim-status').querySelector('span').textContent = 'SIMULATION ERROR';
+  } finally {
+    state.training = false;
+    state.auto = false;
+    $('auto-evolve').checked = false;
+    setEditorLocked(false);
+    $('evolve-button-title').textContent = 'Evolve generation';
+    if (state.history.length) {
+      $('sim-status').classList.add('running');
+      if ($('sim-status').querySelector('span').textContent !== 'SIMULATION ERROR') {
+        $('sim-status').querySelector('span').textContent = 'CHAMPION PLAYBACK';
+      }
+    }
+  }
+}
+
+$('evolve-button').addEventListener('click', () => {
+  if (state.training) {
+    state.auto = false;
+    $('auto-evolve').checked = false;
+    setProgress('Automatic evolution will stop after this generation.');
+    return;
+  }
+  void startTraining($('auto-evolve').checked);
+});
+$('auto-evolve').addEventListener('change', () => {
+  if ($('auto-evolve').checked) void startTraining(true);
+  else state.auto = false;
+});
+
+$('generation-seconds').addEventListener('input', event => {
+  $('generation-seconds-value').textContent = `${event.target.value} s`;
+});
+$('generation-seconds').addEventListener('change', async event => {
+  if (state.training) return;
+  const seconds = Number(event.target.value);
+  try {
+    if (state.trainer) {
+      await state.trainer.setSeconds(seconds);
+      state.generationSeconds = seconds;
+        const report = state.history.find(item => item.generation === state.selectedGeneration)
+          || state.history.at(-1);
+      const weights = report?.bestNetwork ?? currentNetwork().weights;
+      await createPlayback(weights);
+    } else {
+      state.generationSeconds = seconds;
+    }
+  } catch (error) {
+    state.generationSeconds = state.trainer?.seconds ?? state.generationSeconds;
+    event.target.value = String(state.generationSeconds);
+    $('generation-seconds-value').textContent = `${state.generationSeconds} s`;
+    setProgress(`Could not update generation duration: ${error.message}`, true);
+  }
+});
+
+function updatePopulationSettings() {
+  state.populationSize = Number($('population-size').value);
+  state.mutationRate = Number($('mutation-rate').value) / 100;
+  $('population-size-value').textContent = String(state.populationSize);
+  $('mutation-rate-value').textContent = `${Math.round(state.mutationRate * 100)}%`;
+}
+$('population-size').addEventListener('input', () => {
+  $('population-size-value').textContent = $('population-size').value;
+});
+$('mutation-rate').addEventListener('input', () => {
+  $('mutation-rate-value').textContent = `${$('mutation-rate').value}%`;
+});
+for (const input of [$('population-size'), $('mutation-rate')]) {
+  input.addEventListener('change', () => {
+    if (state.training) return;
+    updatePopulationSettings();
+    if (state.trainer) resetTraining('Evolution settings changed. Previous generations were cleared.');
+  });
+}
+updatePopulationSettings();
+
+$('play-toggle').addEventListener('click', () => {
+  state.playing = !state.playing;
+  $('play-toggle').textContent = state.playing ? 'Ⅱ' : '▶';
+  $('play-toggle').setAttribute('aria-label', state.playing ? 'Pause playback' : 'Resume playback');
+});
+$('reset-simulation').addEventListener('click', () => {
+  if (state.playbackWorld && state.playbackWeights) {
+    state.playbackWorld.reset(state.playbackWeights);
+    state.accumulator = 0;
+    drawSimulation();
+  }
+});
+function drawSimulation() {
+  const canvas = $('simulation');
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const context = canvas.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  const gradient = context.createLinearGradient(0, 0, 0, height);
+  gradient.addColorStop(0, '#1b292f');
+  gradient.addColorStop(1, '#10171c');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, width, height);
+  const ground = height * .78;
+  context.strokeStyle = '#415158';
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(0, ground);
+  context.lineTo(width, ground);
+  context.stroke();
+  context.strokeStyle = 'rgba(141, 161, 161, .12)';
+  context.setLineDash([3, 8]);
+  for (let x = width / 2 % 48; x < width; x += 48) {
+    context.beginPath();
+    context.moveTo(x, ground + 1);
+    context.lineTo(x - 15, height);
+    context.stroke();
+  }
+  context.setLineDash([]);
+
+  const world = state.playbackWorld;
+  if (!world) {
+    context.fillStyle = '#87969b';
+    context.font = '12px sans-serif';
+    context.textAlign = 'center';
+    context.fillText('Build a creature and start evolution to see real PhysX playback.', width / 2, height / 2);
+    return;
+  }
+  const joints = world.jointPositions();
+  if (!joints.length) return;
+  const averageX = joints.reduce((sum, point) => sum + point[0], 0) / joints.length;
+  const scale = Math.max(32, Math.min(88, width / 7.5, height / 4.8));
+  const pointOnScreen = point => [width * .5 + (point[0] - averageX) * scale, ground - point[1] * scale];
+  const jointById = new Map(state.design.joints.map((joint, index) => [joint.id, joints[index]]));
+  const bones = new Map(world.boneStates().map(bone => [Number(bone.key.slice(5)), bone]));
+
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.setLineDash([5, 5]);
+  context.strokeStyle = 'rgba(236, 117, 108, .82)';
+  context.lineWidth = 3;
+  for (const muscle of state.design.muscles) {
+    const start = bones.get(muscle.startBoneID)?.center;
+    const end = bones.get(muscle.endBoneID)?.center;
+    if (!start || !end) continue;
+    const a = pointOnScreen(start), b = pointOnScreen(end);
+    context.beginPath();
+    context.moveTo(...a);
+    context.lineTo(...b);
+    context.stroke();
+  }
+  context.setLineDash([]);
+  context.strokeStyle = '#d9e3dc';
+  context.lineWidth = Math.max(5, scale * .11);
+  for (const bone of state.design.bones) {
+    const start = jointById.get(bone.startJointID), end = jointById.get(bone.endJointID);
+    if (!start || !end) continue;
+    const a = pointOnScreen(start), b = pointOnScreen(end);
+    context.beginPath();
+    context.moveTo(...a);
+    context.lineTo(...b);
+    context.stroke();
+  }
+  for (const joint of joints) {
+    const [x, y] = pointOnScreen(joint);
+    context.beginPath();
+    context.arc(x, y, Math.max(6, scale * .12), 0, Math.PI * 2);
+    context.fillStyle = '#c4f06b';
+    context.fill();
+    context.strokeStyle = '#17200c';
+    context.lineWidth = 2;
+    context.stroke();
+  }
+  const stats = world.statistics();
+  $('distance-readout').textContent = `${stats.horizontalDistance.toFixed(2)} m`;
+}
+
+function animationFrame(time) {
+  if (!state.lastFrame) state.lastFrame = time;
+  const delta = Math.min(.05, Math.max(0, (time - state.lastFrame) / 1000));
+  state.lastFrame = time;
+  if (state.playing && !state.training && state.playbackWorld) {
+    state.accumulator += delta;
+    while (state.accumulator >= 1 / 50) {
+      if (!state.playbackWorld.step()) {
+        state.playbackWorld.reset(state.playbackWeights);
+        state.accumulator = 0;
+        break;
+      }
+      state.accumulator -= 1 / 50;
+    }
+  }
+  if (state.page === 'simulator') drawSimulation();
+  requestAnimationFrame(animationFrame);
+}
+requestAnimationFrame(animationFrame);
+window.addEventListener('resize', () => {
+  drawNetworkGraph();
+  drawSimulation();
+});
+window.addEventListener('pagehide', closeTrainingResources);

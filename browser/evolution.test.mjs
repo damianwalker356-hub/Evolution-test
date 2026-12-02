@@ -32,9 +32,13 @@ await test('two generations run on the real engine with real fitness', async () 
     await trainer.init();
     assert.equal(trainer.generation, 1);
     const chromosomesBefore = trainer.population.networks.map(n => n.weights);
-    const first = await trainer.runGeneration();
+    let yields = 0;
+    const first = await trainer.runGeneration({ yieldControl: () => { yields++; } });
+    assert.ok(yields > 0, 'long simulations yield control to the browser');
     assert.equal(first.generation, 1);
     assert.equal(first.fitness.length, 4);
+    assert.equal(first.bestNetwork.length, chromosomesBefore[0].length);
+    assert.deepEqual(first.bestNetwork, chromosomesBefore[first.ranking[0]]);
     for (const value of first.fitness) {
       assert.ok(Number.isFinite(value));
       assert.ok(value >= 0 && value <= 1, `fitness out of range: ${value}`);
@@ -52,6 +56,29 @@ await test('two generations run on the real engine with real fitness', async () 
     assert.equal(trainer.history.length, 2);
     const stats = second.best.stats;
     assert.ok(Number.isFinite(stats.fitness) && Number.isFinite(stats.horizontalDistance));
+  } finally { trainer.close(); }
+});
+
+await test('changing episode duration preserves the population and generation', async () => {
+  const trainer = new CreatureTrainer({
+    factory, design: exampleDesign(),
+    populationSize: 3, seconds: 1, seed: 19,
+  });
+  try {
+    await trainer.init();
+    await trainer.runGeneration();
+    const generation = trainer.generation;
+    const evolved = trainer.population.networks.map(network => [...network.weights]);
+
+    await trainer.setSeconds(2);
+    assert.equal(trainer.seconds, 2);
+    assert.equal(trainer.generation, generation);
+    assert.deepEqual(trainer.population.networks.map(network => [...network.weights]), evolved);
+    assert.ok(trainer.worlds.every(world => world.maxSteps === 100));
+    assert.equal(trainer.history.length, 1);
+
+    await assert.rejects(() => trainer.setSeconds(0), RangeError);
+    assert.equal(trainer.seconds, 2);
   } finally { trainer.close(); }
 });
 
