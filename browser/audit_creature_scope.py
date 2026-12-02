@@ -8,7 +8,7 @@ from pathlib import Path
 BASE = '093102e3a1fbed01edc317cb9848d5b8f11d836f'
 PATTERNS = [r'engine[ _-]*forge', r'forge-agent-session-state', r'livengood', r'douaud', r'chen[ _-]*flynn']
 # Root Pages entry files are the deliberate deployment surface for this simulator.
-ROOT_PAGES_FILES = {'.nojekyll', 'index.html'}
+ROOT_PAGES_FILES = {'.nojekyll', 'index.html', 'app.js', 'styles.css'}
 
 def audit(root, enforce_boundary=True):
     root = Path(root).resolve()
