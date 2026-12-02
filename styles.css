@@ -46,6 +46,26 @@ h2 { font: 600 17px var(--display); letter-spacing: -.3px; margin-bottom: 0; }
 .control-row { display: block; margin: 0 0 20px; }
 .control-row > span { display: flex; justify-content: space-between; align-items: baseline; color: #cbd4da; font-size: 11px; }
 .control-row output { color: var(--mint); font: 10px var(--mono); }
+.creature-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px 32px; gap: 5px; margin-bottom: 8px; }
+.tool-button { min-width: 0; padding: 7px 8px; border: 1px solid #3a4b57; border-radius: 6px; background: #202d38; color: #bac6ce; font-size: 9px; cursor: pointer; }
+.tool-button:hover:not(:disabled), .tool-button.active { border-color: #67b99e; color: var(--mint); background: #203530; }
+.tool-button:disabled { opacity: .42; cursor: default; }
+.tool-button-icon { padding: 5px; font-size: 14px; }
+.creature-editor-wrap { overflow: hidden; border: 1px solid #31414d; border-radius: 8px; background: #15202a; }
+#creature-editor { display: block; width: 100%; touch-action: none; user-select: none; }
+.editor-guide { stroke: #34443f; stroke-width: 1; stroke-dasharray: 4 6; }
+.bone-hit { stroke: transparent; stroke-width: 20; pointer-events: stroke; cursor: crosshair; }
+.editor-bone { stroke: #78e1be; stroke-width: 5; stroke-linecap: round; pointer-events: none; }
+.editor-bone.root-bone { stroke: #e7f2ef; stroke-width: 8; }
+.editor-joint { fill: #202f38; stroke: #78e1be; stroke-width: 2; cursor: grab; }
+.editor-joint:active { cursor: grabbing; }
+.selected-joint, .anchor-joint { fill: #78e1be; stroke: #e4fff5; }
+.editor-status { min-height: 27px; margin: 7px 0 10px; color: #8d9ba6; font-size: 9px; line-height: 1.5; }
+.creature-save { display: grid; gap: 6px; margin-bottom: 16px; }
+.creature-save > label { color: #aeb9c2; font-size: 9px; }
+.creature-save-row { display: flex; gap: 6px; }
+.creature-save input, .creature-save select { width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid #3a4b57; border-radius: 6px; background: #131e28; color: var(--text); font-size: 9px; }
+.muscle-control { margin-bottom: 14px; }
 .strategy-control select { width: 100%; margin-top: 9px; padding: 8px 9px; border: 1px solid #465563; border-radius: 6px; background: #1d2a35; color: var(--text); font-size: 10px; }
 .strategy-control select:focus-visible { outline: 1px solid var(--mint); }
 .strategy-description { margin: -10px 0 17px; color: #82929e; font-size: 9px; line-height: 1.5; }
@@ -154,6 +174,7 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border-radius
 }
 @media (max-width: 390px) {
   .panel { padding: 16px; }
+  .creature-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px 30px; }
   .intro { align-items: flex-start; }
   h1 { font-size: 28px; }
   .intro-copy { font-size: 10px; }

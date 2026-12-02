@@ -37,22 +37,33 @@
             <div class="step-index">01</div>
             <div><p class="eyebrow">YOUR CREATURE</p><h2>Body design</h2></div>
           </div>
-          <p class="panel-copy">Adjust the body that every creature in the next generation will inherit.</p>
-
-          <label class="control-row" for="leg-length">
-            <span>Leg length <output id="leg-length-value">1.2</output></span>
-            <input id="leg-length" type="range" min="0.8" max="1.7" step="0.1" value="1.2">
-          </label>
-          <label class="control-row" for="body-size">
-            <span>Body size <output id="body-size-value">1.0</output></span>
-            <input id="body-size" type="range" min="0.7" max="1.4" step="0.1" value="1">
-          </label>
-          <label class="control-row" for="motor-strength">
+          <p class="panel-copy">Create a skeleton from scratch. Choose <b>Add limb</b>, click a bone to place an attachment joint, then click open space to extend it.</p>
+          <div class="creature-tools" role="group" aria-label="Creature editing tools">
+            <button id="tool-select" class="tool-button active" type="button" aria-pressed="true">Select / move</button>
+            <button id="tool-branch" class="tool-button" type="button" aria-pressed="false">＋ Add limb</button>
+            <button id="undo-edit" class="tool-button tool-button-icon" type="button" aria-label="Undo edit" title="Undo edit">↶</button>
+            <button id="reset-creature" class="tool-button tool-button-icon" type="button" aria-label="Start over" title="Start over">↺</button>
+          </div>
+          <div class="creature-editor-wrap">
+            <svg id="creature-editor" viewBox="0 0 560 280" role="img" aria-label="Creature skeleton editor"></svg>
+          </div>
+          <p id="editor-status" class="editor-status" aria-live="polite">Drag joints to reshape the backbone.</p>
+          <div class="creature-save">
+            <label for="creature-name">Creature name</label>
+            <div class="creature-save-row">
+              <input id="creature-name" type="text" maxlength="32" value="My creature">
+              <button id="save-creature" class="tool-button" type="button">Save</button>
+            </div>
+            <div class="creature-save-row">
+              <select id="saved-creatures" aria-label="Saved creatures"></select>
+              <button id="load-creature" class="tool-button" type="button">Load</button>
+            </div>
+          </div>
+          <label class="control-row muscle-control" for="motor-strength">
             <span>Muscle strength <output id="motor-strength-value">1.0</output></span>
             <input id="motor-strength" type="range" min="0.5" max="1.8" step="0.1" value="1">
           </label>
-
-          <div class="design-note"><span class="note-icon">↗</span><span>Changing the body affects how well each evolved brain performs.</span></div>
+          <div class="design-note"><span class="note-icon">↗</span><span>Each added bone becomes a controllable joint for the evolving brain.</span></div>
 
           <div class="section-divider"></div>
           <div class="panel-heading compact-heading">
