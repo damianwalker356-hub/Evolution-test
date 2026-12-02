@@ -10,7 +10,7 @@
   <body>
     <main class="app-shell">
       <header class="topbar">
-        <a class="brand" href="./" aria-label="Evolution Lab home">
+        <a class="brand" href="#builder" aria-label="Evolution Lab home">
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>EVOLUTION <span class="brand-light">LAB</span></span>
         </a>
@@ -18,150 +18,230 @@
         <a class="source-link" href="https://github.com/damianwalker356-hub/Evolution-test" target="_blank" rel="noreferrer">PROJECT ↗</a>
       </header>
 
-      <section class="intro">
-        <div>
-          <p class="eyebrow">DESIGN · TRAIN · DISCOVER</p>
-          <h1>Give your creature<br><span>a brain of its own.</span></h1>
-          <p class="intro-copy">Shape a body, build its neural network, then let evolution find a way to move.</p>
-        </div>
-        <div class="generation-card" aria-live="polite">
-          <span class="eyebrow">GENERATION</span>
-          <strong id="generation-number">01</strong>
-          <span id="generation-caption">Ready to evolve</span>
-        </div>
-      </section>
+      <nav class="page-nav" aria-label="Evolution Lab workspaces">
+        <a class="page-link" href="#builder" data-page-link="builder">01 <span>Creature builder</span></a>
+        <a class="page-link" href="#network" data-page-link="network">02 <span>Neural network</span></a>
+        <a class="page-link" href="#simulator" data-page-link="simulator">03 <span>Simulation &amp; evolution</span></a>
+      </nav>
 
-      <section class="workspace" aria-label="Creature evolution workspace">
-        <aside class="panel design-panel">
-          <div class="panel-heading">
-            <div class="step-index">01</div>
-            <div><p class="eyebrow">YOUR CREATURE</p><h2>Body design</h2></div>
+      <section id="page-builder" class="app-page builder-page" aria-labelledby="builder-title">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">DESIGN YOUR CREATURE</p>
+            <h1 id="builder-title">Build a body <span>bone by bone.</span></h1>
+            <p class="page-copy">Place joints, connect them with bones, then wire muscles between bones to give the nervous system something to control.</p>
           </div>
-          <p class="panel-copy">Create a skeleton from scratch. Choose <b>Add limb</b>, click a bone to place an attachment joint, then click open space to extend it.</p>
-          <div class="creature-tools" role="group" aria-label="Creature editing tools">
-            <button id="tool-select" class="tool-button active" type="button" aria-pressed="true">Select / move</button>
-            <button id="tool-branch" class="tool-button" type="button" aria-pressed="false">＋ Add limb</button>
-            <button id="undo-edit" class="tool-button tool-button-icon" type="button" aria-label="Undo edit" title="Undo edit">↶</button>
-            <button id="reset-creature" class="tool-button tool-button-icon" type="button" aria-label="Start over" title="Start over">↺</button>
-          </div>
-          <div class="creature-editor-wrap">
-            <svg id="creature-editor" viewBox="0 0 560 280" role="img" aria-label="Creature skeleton editor"></svg>
-          </div>
-          <p id="editor-status" class="editor-status" aria-live="polite">Drag joints to reshape the backbone.</p>
-          <div class="creature-save">
-            <label for="creature-name">Creature name</label>
-            <div class="creature-save-row">
-              <input id="creature-name" type="text" maxlength="32" value="My creature">
-              <button id="save-creature" class="tool-button" type="button">Save</button>
+          <div class="page-index"><span>WORKSPACE</span><strong>01</strong></div>
+        </div>
+
+        <div class="builder-layout">
+          <section class="panel editor-panel" aria-label="Creature skeleton canvas">
+            <div class="editor-toolbar">
+              <div class="tool-group" role="group" aria-label="Creature editing tools">
+                <button id="tool-select" class="tool-button active" type="button" aria-pressed="true">Select</button>
+                <button id="tool-joint" class="tool-button" type="button" aria-pressed="false">＋ Joint</button>
+                <button id="tool-bone" class="tool-button" type="button" aria-pressed="false">＋ Bone</button>
+                <button id="tool-muscle" class="tool-button" type="button" aria-pressed="false">＋ Muscle</button>
+                <button id="tool-delete" class="tool-button danger-tool" type="button" aria-pressed="false">Delete</button>
+              </div>
+              <div class="tool-actions">
+                <button id="undo-edit" class="icon-button" type="button" aria-label="Undo edit" title="Undo edit">↶</button>
+                <button id="reset-creature" class="icon-button" type="button" aria-label="Clear creature" title="Clear creature">↺</button>
+              </div>
             </div>
+            <div class="creature-editor-wrap">
+              <svg id="creature-editor" viewBox="0 0 840 480" role="img" aria-label="Creature joint and bone editor"></svg>
+            </div>
+            <div class="editor-footer">
+              <p id="editor-status" class="editor-status" aria-live="polite">Place joints, connect them with bones, then connect two bones with a muscle.</p>
+              <div class="editor-legend"><span><i class="legend-joint"></i> Joint</span><span><i class="legend-bone"></i> Bone</span><span><i class="legend-muscle"></i> Muscle</span></div>
+            </div>
+          </section>
+
+          <aside class="panel builder-sidebar">
+            <div class="panel-heading">
+              <div class="step-index">A</div>
+              <div><p class="eyebrow">CREATURE FILE</p><h2>Save your design</h2></div>
+            </div>
+            <label class="field-label" for="creature-name">Creature name</label>
             <div class="creature-save-row">
-              <select id="saved-creatures" aria-label="Saved creatures"></select>
+              <input id="creature-name" class="text-field" type="text" maxlength="32" value="My creature">
+              <button id="save-creature" class="tool-button primary-small" type="button">Save</button>
+            </div>
+            <div class="creature-save-row saved-row">
+              <select id="saved-creatures" class="text-field" aria-label="Saved creatures"></select>
               <button id="load-creature" class="tool-button" type="button">Load</button>
             </div>
-          </div>
-          <label class="control-row muscle-control" for="motor-strength">
-            <span>Muscle strength <output id="motor-strength-value">1.0</output></span>
-            <input id="motor-strength" type="range" min="0.5" max="1.8" step="0.1" value="1">
-          </label>
-          <div class="design-note"><span class="note-icon">↗</span><span>Each added bone becomes a controllable joint for the evolving brain.</span></div>
 
-          <div class="section-divider"></div>
-          <div class="panel-heading compact-heading">
-            <div class="step-index">02</div>
-            <div><p class="eyebrow">THE BRAIN</p><h2>Neural network</h2></div>
+            <div class="section-divider"></div>
+            <div class="panel-heading compact-heading">
+              <div class="step-index">B</div>
+              <div><p class="eyebrow">SELECTION</p><h2 id="selection-title">Nothing selected</h2></div>
+            </div>
+            <p id="selection-detail" class="panel-copy">Choose Select to inspect and move joints, bones, or muscles.</p>
+
+            <label class="control-row muscle-control" for="motor-strength">
+              <span>Muscle strength <output id="motor-strength-value">1.0</output></span>
+              <input id="motor-strength" type="range" min="0.5" max="1.8" step="0.1" value="1">
+            </label>
+
+            <div class="section-divider"></div>
+            <p class="eyebrow">SKELETON SUMMARY</p>
+            <div class="stat-row"><span>Joints</span><strong id="joint-count">0</strong></div>
+            <div class="stat-row"><span>Bones</span><strong id="bone-count">0</strong></div>
+            <div class="stat-row"><span>Muscles / outputs</span><strong id="muscle-count">0</strong></div>
+            <p class="builder-help">Bone mode: select two joints. Muscle mode: select two bones. A muscle's second bone is its controlled segment.</p>
+          </aside>
+        </div>
+      </section>
+
+      <section id="page-network" class="app-page network-page" aria-labelledby="network-title" hidden>
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">DESIGN OR IMPORT A BRAIN</p>
+            <h1 id="network-title">Shape the <span>neural network.</span></h1>
+            <p class="page-copy">Choose hidden layers or load a JSON network. Inputs and muscle outputs must match your current creature.</p>
           </div>
-          <p class="panel-copy">Add or resize hidden layers. Each node processes body and movement sensors.</p>
-          <div class="network-controls">
+          <div class="page-index"><span>WORKSPACE</span><strong>02</strong></div>
+        </div>
+
+        <div class="network-layout">
+          <section class="panel network-settings">
+            <div class="panel-heading">
+              <div class="step-index">01</div>
+              <div><p class="eyebrow">ARCHITECTURE</p><h2>Layer design</h2></div>
+            </div>
+            <p class="panel-copy">Every muscle receives one output. Sensor inputs include balance, speed, and each controlled joint's movement.</p>
             <div id="layer-controls" class="layer-controls"></div>
             <button id="add-layer" class="text-button" type="button">＋ Add hidden layer</button>
-          </div>
-          <div class="network-legend"><span><i class="legend-dot input-dot"></i> SENSORS</span><span><i class="legend-dot hidden-dot"></i> HIDDEN</span><span><i class="legend-dot output-dot"></i> MUSCLES</span></div>
-          <div id="network-graph" class="network-graph" role="img" aria-label="Visual diagram of the neural network"></div>
-        </aside>
 
-        <section class="panel simulation-panel" aria-label="Live creature simulation">
-          <div class="simulation-heading">
-            <div><p class="eyebrow">LIVE SIMULATION</p><h2>Watch it learn</h2></div>
-            <span class="sim-status" id="sim-status"><span class="live-dot"></span> LIVE</span>
-          </div>
-          <div class="canvas-wrap">
-            <canvas id="simulation" aria-label="Animated creature walking in a physics-inspired simulation"></canvas>
-            <div class="canvas-label"><span class="canvas-label-dot"></span> <span id="creature-label">TRIAL CREATURE</span></div>
-            <div class="canvas-distance"><span>DISTANCE</span><strong id="distance-readout">0.0 m</strong></div>
-          </div>
-          <div class="simulation-toolbar">
-            <button class="icon-button" id="play-toggle" type="button" aria-label="Pause simulation" title="Pause simulation"><span id="play-icon">Ⅱ</span></button>
-            <button class="icon-button" id="reset-simulation" type="button" aria-label="Reset simulation" title="Reset simulation">↺</button>
-            <div class="toolbar-separator"></div>
-            <span class="fitness-label">TRIAL DISTANCE</span>
-            <strong id="fitness-readout">—</strong>
-            <span class="toolbar-spacer"></span>
-            <span class="best-badge">BEST SCORE <strong id="best-fitness">—</strong></span>
-          </div>
-          <div class="evolution-controls">
-            <button class="evolve-button" id="evolve-button" type="button">
-              <span class="evolve-icon">↗</span>
-              <span><strong id="evolve-button-title">Evolve generation</strong><small id="evolve-button-description">Evaluate the population and breed the next generation</small></span>
-              <span class="button-arrow">→</span>
-            </button>
-            <label class="auto-control" for="auto-evolve">
-              <input id="auto-evolve" type="checkbox">
-              <span class="switch"></span>
-              <span>Auto evolve</span>
-            </label>
-          </div>
-        </section>
+            <div class="section-divider"></div>
+            <div class="panel-heading compact-heading">
+              <div class="step-index">02</div>
+              <div><p class="eyebrow">YOUR NETWORK</p><h2>Import JSON</h2></div>
+            </div>
+            <p class="panel-copy">Upload a network with <code>sizes</code> and <code>weights</code> arrays. Export one to see the required format.</p>
+            <input id="network-file" type="file" accept=".json,application/json" hidden>
+            <div class="network-file-actions">
+              <button id="network-upload-button" class="tool-button primary-small" type="button">Choose network file</button>
+              <button id="network-download" class="tool-button" type="button">Export current</button>
+            </div>
+            <p id="network-status" class="editor-status" aria-live="polite">No network imported.</p>
+          </section>
 
-        <aside class="panel evolution-panel">
-          <div class="panel-heading">
-            <div class="step-index">03</div>
-            <div><p class="eyebrow">NATURAL SELECTION</p><h2>Evolution</h2></div>
-          </div>
-          <p class="panel-copy" id="evolution-copy">The strongest performers are bred, then the champion gets reward-guided practice.</p>
-
-          <label class="control-row evolution-only" for="population-size">
-            <span>Population <output id="population-size-value">18</output></span>
-            <input id="population-size" type="range" min="6" max="40" step="2" value="18">
-          </label>
-          <label class="control-row evolution-only" for="mutation-rate">
-            <span>Mutation rate <output id="mutation-rate-value">18%</output></span>
-            <input id="mutation-rate" type="range" min="5" max="45" step="1" value="18">
-          </label>
-
-          <label class="control-row strategy-control" for="learning-strategy">
-            <span>Learning strategy</span>
-            <select id="learning-strategy">
-              <option value="hybrid">Hybrid · evolution + RL</option>
-              <option value="evolution">Evolution only</option>
-              <option value="reinforcement">Reinforcement learning</option>
-            </select>
-          </label>
-          <p class="strategy-description" id="strategy-description">Selection, crossover, mutation, and policy-gradient fine-tuning work together.</p>
-          <label class="control-row reinforcement-only" for="learning-rate">
-            <span>RL learning rate <output id="learning-rate-value">0.20</output></span>
-            <input id="learning-rate" type="range" min="0.05" max="0.5" step="0.05" value="0.2">
-          </label>
-          <label class="control-row reinforcement-only" for="rl-episodes">
-            <span>RL episodes / generation <output id="rl-episodes-value">4</output></span>
-            <input id="rl-episodes" type="range" min="2" max="12" step="2" value="4">
-          </label>
-
-          <div class="section-divider"></div>
-          <div class="stats-heading"><span class="eyebrow">GENERATION STATS</span><span class="stats-live"><i></i> UPDATING</span></div>
-          <div class="stat-row"><span>Generations evolved</span><strong id="stat-generations">0</strong></div>
-          <div class="stat-row"><span>Best distance</span><strong id="stat-distance">—</strong></div>
-          <div class="stat-row"><span>Average distance</span><strong id="stat-average">—</strong></div>
-          <div class="stat-row"><span>Network weights</span><strong id="stat-weights">—</strong></div>
-          <div class="stat-row"><span>Latest RL return</span><strong id="stat-rl-return">—</strong></div>
-
-          <div class="section-divider"></div>
-          <div class="insight-card">
-            <span class="insight-symbol">✳</span>
-            <div><strong id="insight-title">Small changes, new strategies</strong><p id="insight-copy">Mutation tweaks a few network weights at a time. Keep evolving to see what your creature discovers.</p></div>
-          </div>
-          <p class="disclaimer">This is an experimental learning sandbox. Each generation is evaluated in a simplified browser simulation.</p>
-        </aside>
+          <section class="panel network-preview">
+            <div class="panel-heading">
+              <div class="step-index">03</div>
+              <div><p class="eyebrow">LIVE TOPOLOGY</p><h2>Network preview</h2></div>
+            </div>
+            <div class="network-legend"><span><i class="legend-dot input-dot"></i> SENSORS</span><span><i class="legend-dot hidden-dot"></i> HIDDEN</span><span><i class="legend-dot output-dot"></i> MUSCLES</span></div>
+            <div id="network-graph" class="network-graph" role="img" aria-label="Visual diagram of the neural network"></div>
+            <div class="network-preview-footer">
+              <span>Input sensors <strong id="network-input-count">4</strong></span>
+              <span>Muscle outputs <strong id="network-output-count">0</strong></span>
+              <span>Weights <strong id="stat-weights">0</strong></span>
+            </div>
+          </section>
+        </div>
       </section>
+
+      <section id="page-simulator" class="app-page simulator-page" aria-labelledby="simulator-title" hidden>
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">SIMULATE · TRAIN · DISCOVER</p>
+            <h1 id="simulator-title">See what <span>your design can learn.</span></h1>
+            <p class="page-copy">Test your current creature and network, then evolve a population or refine its brain with reinforcement learning.</p>
+          </div>
+          <div class="generation-card" aria-live="polite">
+            <span class="eyebrow">GENERATION</span>
+            <strong id="generation-number">01</strong>
+            <span id="generation-caption">Ready to evolve</span>
+          </div>
+        </div>
+
+        <div class="simulation-layout">
+          <section class="panel simulation-panel" aria-label="Live creature simulation">
+            <div class="simulation-heading">
+              <div><p class="eyebrow">LIVE SIMULATION</p><h2>Watch it learn</h2></div>
+              <span class="sim-status" id="sim-status"><span class="live-dot"></span> LIVE</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="simulation" aria-label="Animated custom creature in a physics-inspired simulation"></canvas>
+              <div class="canvas-label"><span class="canvas-label-dot"></span> <span id="creature-label">MY CREATURE</span></div>
+              <div class="canvas-distance"><span>DISTANCE</span><strong id="distance-readout">0.0 m</strong></div>
+            </div>
+            <div class="simulation-toolbar">
+              <button class="icon-button" id="play-toggle" type="button" aria-label="Pause simulation" title="Pause simulation"><span id="play-icon">Ⅱ</span></button>
+              <button class="icon-button" id="reset-simulation" type="button" aria-label="Reset simulation" title="Reset simulation">↺</button>
+              <div class="toolbar-separator"></div>
+              <span class="fitness-label">TRIAL DISTANCE</span>
+              <strong id="fitness-readout">—</strong>
+              <span class="toolbar-spacer"></span>
+              <span class="best-badge">BEST SCORE <strong id="best-fitness">—</strong></span>
+            </div>
+            <div class="evolution-controls">
+              <button class="evolve-button" id="evolve-button" type="button">
+                <span class="evolve-icon">↗</span>
+                <span><strong id="evolve-button-title">Evolve generation</strong><small id="evolve-button-description">Evaluate the population and breed the next generation</small></span>
+                <span class="button-arrow">→</span>
+              </button>
+              <label class="auto-control" for="auto-evolve">
+                <input id="auto-evolve" type="checkbox">
+                <span class="switch"></span>
+                <span>Auto evolve</span>
+              </label>
+            </div>
+          </section>
+
+          <aside class="panel evolution-panel">
+            <div class="panel-heading">
+              <div class="step-index">01</div>
+              <div><p class="eyebrow">LEARNING MODE</p><h2>Evolution</h2></div>
+            </div>
+            <p class="panel-copy" id="evolution-copy">The strongest performers are bred, then the champion gets reward-guided practice.</p>
+
+            <label class="control-row evolution-only" for="population-size">
+              <span>Population <output id="population-size-value">18</output></span>
+              <input id="population-size" type="range" min="6" max="40" step="2" value="18">
+            </label>
+            <label class="control-row evolution-only" for="mutation-rate">
+              <span>Mutation rate <output id="mutation-rate-value">18%</output></span>
+              <input id="mutation-rate" type="range" min="5" max="45" step="1" value="18">
+            </label>
+            <label class="control-row strategy-control" for="learning-strategy">
+              <span>Learning strategy</span>
+              <select id="learning-strategy">
+                <option value="hybrid">Hybrid · evolution + RL</option>
+                <option value="evolution">Evolution only</option>
+                <option value="reinforcement">Reinforcement learning</option>
+              </select>
+            </label>
+            <p class="strategy-description" id="strategy-description">Selection, crossover, mutation, and policy-gradient fine-tuning work together.</p>
+            <label class="control-row reinforcement-only" for="learning-rate">
+              <span>RL learning rate <output id="learning-rate-value">0.20</output></span>
+              <input id="learning-rate" type="range" min="0.05" max="0.5" step="0.05" value="0.2">
+            </label>
+            <label class="control-row reinforcement-only" for="rl-episodes">
+              <span>RL episodes / generation <output id="rl-episodes-value">4</output></span>
+              <input id="rl-episodes" type="range" min="2" max="12" step="2" value="4">
+            </label>
+
+            <div class="section-divider"></div>
+            <div class="stats-heading"><span class="eyebrow">GENERATION STATS</span><span class="stats-live"><i></i> UPDATING</span></div>
+            <div class="stat-row"><span>Generations evolved</span><strong id="stat-generations">0</strong></div>
+            <div class="stat-row"><span>Best distance</span><strong id="stat-distance">—</strong></div>
+            <div class="stat-row"><span>Average distance</span><strong id="stat-average">—</strong></div>
+            <div class="stat-row"><span>Latest RL return</span><strong id="stat-rl-return">—</strong></div>
+            <div class="section-divider"></div>
+            <div class="insight-card">
+              <span class="insight-symbol">✳</span>
+              <div><strong id="insight-title">Small changes, new strategies</strong><p id="insight-copy">Mutation tweaks a few network weights at a time. Keep evolving to see what your creature discovers.</p></div>
+            </div>
+            <p class="disclaimer">This is an experimental learning sandbox. Each generation is evaluated in a simplified browser simulation.</p>
+          </aside>
+        </div>
+      </section>
+
       <footer class="footer"><span>EVOLUTION LAB</span><span>BUILT FOR CURIOSITY <span class="footer-spark">✳</span></span></footer>
     </main>
     <script src="./app.js"></script>

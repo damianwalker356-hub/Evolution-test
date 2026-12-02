@@ -3,6 +3,7 @@
 (() => {
   const MAX_HIDDEN_LAYERS = 4;
   const MAX_NODES = 12;
+  const MIN_BONE_LENGTH = 22;
   const TIME_STEP = 1 / 60;
   const TRIAL_LENGTH = 8;
   const DESIGN_SCALE = 0.01;
@@ -16,14 +17,17 @@
     body: { muscleStrength: 1 },
     creature: {
       name: "My creature",
-      joints: [{ id: 1, x: 220, y: 140 }, { id: 2, x: 340, y: 140 }],
-      bones: [{ id: 1, startJointId: 1, endJointId: 2, parentBoneId: null }],
+      joints: [],
+      bones: [],
+      muscles: [],
     },
     editor: {
       tool: "select",
       selectedJointId: null,
-      pendingAnchorId: null,
-      undoDesign: null,
+      selectedBoneId: null,
+      selectedMuscleId: null,
+      pendingJointIds: [],
+      history: [],
       draggingJointId: null,
       dragMoved: false,
     },
@@ -57,7 +61,9 @@
   const formatDistance = value => `${Math.max(0, value).toFixed(1)} m`;
 
   function getMotorBones() {
-    return state.creature.bones.slice(1);
+    const rootId = state.creature.bones[0]?.id;
+    const targetIds = new Set(state.creature.muscles.map(muscle => muscle.endBoneId));
+    return state.creature.bones.filter((bone, index) => index > 0 && bone.id !== rootId && targetIds.has(bone.id));
   }
 
   function getSensorCount() {
@@ -65,7 +71,7 @@
   }
 
   function getMotorCount() {
-    return getMotorBones().length;
+    return state.creature.muscles.length;
   }
 
   function makeNetwork() {
@@ -152,6 +158,7 @@
     const rootEnd = jointById.get(root.endJointId);
     const rootLength = Math.hypot(rootEnd.x - rootStart.x, rootEnd.y - rootStart.y) * DESIGN_SCALE;
     const poseById = new Map();
+    const jointPoseById = new Map();
     const pose = [];
     for (let index = 0; index < bones.length; index++) {
       const bone = bones[index];
@@ -167,7 +174,7 @@
       } else {
         const parent = poseById.get(bone.parentBoneId);
         const motorIndex = motorIndexById.get(bone.id);
-        start = parent.end;
+        start = jointPoseById.get(bone.startJointId);
         angle = parent.angle + baseAngle - parent.baseAngle
           + (motorIndex !== undefined ? trial.angles[motorIndex] : 0);
       }
@@ -175,6 +182,8 @@
       const current = { id: bone.id, start, end, angle, baseAngle, length };
       pose.push(current);
       poseById.set(bone.id, current);
+      jointPoseById.set(bone.startJointId, start);
+      jointPoseById.set(bone.endJointId, end);
     }
     return pose;
   }
@@ -182,24 +191,34 @@
   function physicsStep(trial, network, dt, chosenActions = null) {
     const actions = chosenActions ?? forward(network, readSensors(trial));
     const motorBones = getMotorBones();
-    const torques = [];
+    const muscleTargets = new Map();
+    for (let i = 0; i < state.creature.muscles.length; i++) {
+      const muscle = state.creature.muscles[i];
+      const values = muscleTargets.get(muscle.endBoneId) ?? [];
+      values.push(actions[i] * 0.82);
+      muscleTargets.set(muscle.endBoneId, values);
+    }
+    const torques = new Map();
     for (let i = 0; i < motorBones.length; i++) {
-      const target = actions[i] * 0.82;
+      const bone = motorBones[i];
+      const targets = muscleTargets.get(bone.id) ?? [];
+      const target = targets.reduce((sum, value) => sum + value, 0) / targets.length;
       const torque = clamp((target - trial.angles[i]) * 8 - trial.angularVelocities[i] * 2.4, -8, 8)
         * state.body.muscleStrength;
       trial.angularVelocities[i] = (trial.angularVelocities[i] + torque * dt) * 0.994;
       trial.angles[i] = clamp(trial.angles[i] + trial.angularVelocities[i] * dt, -1.3, 1.3);
-      torques.push(torque);
+      torques.set(bone.id, torque);
     }
 
     const poseById = new Map(creaturePose(trial).map(segment => [segment.id, segment]));
     let horizontalForce = 0;
     let bodyTorque = 0;
     for (let i = 0; i < motorBones.length; i++) {
-      const segment = poseById.get(motorBones[i].id);
+      const bone = motorBones[i];
+      const segment = poseById.get(bone.id);
       const ground = Math.sin(segment.end.x * 1.6) * 0.025 + Math.sin(segment.end.x * 0.45) * 0.035;
       if (segment.end.y <= ground + 0.055) {
-        const force = -torques[i] * Math.sin(segment.angle) / Math.max(0.35, segment.length);
+        const force = -torques.get(bone.id) * Math.sin(segment.angle) / Math.max(0.35, segment.length);
         horizontalForce += force;
         bodyTorque += force * (segment.end.x - trial.x) * 0.08;
       }
@@ -371,11 +390,30 @@
       name: creature.name,
       joints: creature.joints.map(joint => ({ ...joint })),
       bones: creature.bones.map(bone => ({ ...bone })),
+      muscles: (creature.muscles ?? []).map(muscle => ({ ...muscle })),
     };
+  }
+
+  function normalizeCreature(creature) {
+    const normalized = cloneCreature(creature);
+    if (!Array.isArray(creature.muscles)) {
+      normalized.muscles = creature.bones.slice(1).map((bone, index) => ({
+        id: index + 1,
+        startBoneId: bone.parentBoneId ?? creature.bones[0]?.id,
+        endBoneId: bone.id,
+      }));
+    }
+    return normalized;
+  }
+
+  function pushUndo() {
+    state.editor.history.push(cloneCreature());
+    if (state.editor.history.length > 20) state.editor.history.shift();
   }
 
   function renderCreatureEditor() {
     const jointById = new Map(state.creature.joints.map(joint => [joint.id, joint]));
+    const boneById = new Map(state.creature.bones.map(bone => [bone.id, bone]));
     const hitLines = state.creature.bones.map(bone => {
       const start = jointById.get(bone.startJointId);
       const end = jointById.get(bone.endJointId);
@@ -384,59 +422,116 @@
     const bones = state.creature.bones.map((bone, index) => {
       const start = jointById.get(bone.startJointId);
       const end = jointById.get(bone.endJointId);
-      return `<line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" class="editor-bone${index === 0 ? " root-bone" : ""}"/>`;
+      return `<line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" class="editor-bone${index === 0 ? " root-bone" : ""}${bone.id === state.editor.selectedBoneId ? " selected-bone" : ""}"/>`;
+    }).join("");
+    const muscles = state.creature.muscles.map(muscle => {
+      const startBone = boneById.get(muscle.startBoneId);
+      const endBone = boneById.get(muscle.endBoneId);
+      if (!startBone || !endBone) return "";
+      const startA = jointById.get(startBone.startJointId);
+      const startB = jointById.get(startBone.endJointId);
+      const endA = jointById.get(endBone.startJointId);
+      const endB = jointById.get(endBone.endJointId);
+      const x1 = (startA.x + startB.x) / 2;
+      const y1 = (startA.y + startB.y) / 2;
+      const x2 = (endA.x + endB.x) / 2;
+      const y2 = (endA.y + endB.y) / 2;
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="editor-muscle${muscle.id === state.editor.selectedMuscleId ? " selected-muscle" : ""}" data-muscle-id="${muscle.id}"/>`;
     }).join("");
     const joints = state.creature.joints.map(joint =>
-      `<circle cx="${joint.x}" cy="${joint.y}" r="${joint.id === state.editor.selectedJointId ? 8 : 6}" class="editor-joint${joint.id === state.editor.selectedJointId ? " selected-joint" : ""}${joint.id === state.editor.pendingAnchorId ? " anchor-joint" : ""}" data-joint-id="${joint.id}"/>`
+      `<circle cx="${joint.x}" cy="${joint.y}" r="${joint.id === state.editor.selectedJointId ? 8 : 6}" class="editor-joint${joint.id === state.editor.selectedJointId ? " selected-joint" : ""}${state.editor.pendingJointIds.includes(joint.id) ? " anchor-joint" : ""}" data-joint-id="${joint.id}"/>`
     ).join("");
-    creatureEditor.innerHTML = `<defs><pattern id="editor-grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M 28 0 L 0 0 0 28" fill="none" stroke="#293945" stroke-width="1"/></pattern></defs><rect width="560" height="280" fill="url(#editor-grid)" data-editor-surface="true"/><line x1="0" y1="140" x2="560" y2="140" class="editor-guide"/><g>${hitLines}${bones}${joints}</g>`;
-    document.querySelector("#tool-select").classList.toggle("active", state.editor.tool === "select");
-    document.querySelector("#tool-select").setAttribute("aria-pressed", String(state.editor.tool === "select"));
-    document.querySelector("#tool-branch").classList.toggle("active", state.editor.tool === "branch");
-    document.querySelector("#tool-branch").setAttribute("aria-pressed", String(state.editor.tool === "branch"));
-    document.querySelector("#undo-edit").disabled = !state.editor.undoDesign;
-    setText("#creature-label", state.creature.name.toUpperCase());
-    if (state.editor.pendingAnchorId !== null) {
-      setText("#editor-status", "Attachment joint placed. Click open space to grow the new limb.");
-    } else if (state.editor.tool === "branch") {
-      setText("#editor-status", "Click any bone to place a joint, then click open space to extend it.");
-    } else {
-      setText("#editor-status", "Drag joints to reshape the creature. New bones add brain-controlled joints.");
+    creatureEditor.innerHTML = `<defs><pattern id="editor-grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M 28 0 L 0 0 0 28" fill="none" stroke="#293945" stroke-width="1"/></pattern></defs><rect width="840" height="480" fill="url(#editor-grid)" data-editor-surface="true"/><line x1="0" y1="240" x2="840" y2="240" class="editor-guide"/><g>${hitLines}${muscles}${bones}${joints}</g>`;
+    for (const tool of ["select", "joint", "bone", "muscle", "delete"]) {
+      const button = document.querySelector(`#tool-${tool}`);
+      button.classList.toggle("active", state.editor.tool === tool);
+      button.setAttribute("aria-pressed", String(state.editor.tool === tool));
     }
+    document.querySelector("#undo-edit").disabled = !state.editor.history.length;
+    document.querySelector("#joint-count").textContent = String(state.creature.joints.length);
+    document.querySelector("#bone-count").textContent = String(state.creature.bones.length);
+    document.querySelector("#muscle-count").textContent = String(state.creature.muscles.length);
+    document.querySelector("#network-input-count").textContent = String(getSensorCount());
+    document.querySelector("#network-output-count").textContent = String(getMotorCount());
+    setText("#creature-label", state.creature.name.toUpperCase());
+
+    const selectedJoint = state.creature.joints.find(joint => joint.id === state.editor.selectedJointId);
+    const selectedBone = boneById.get(state.editor.selectedBoneId);
+    const selectedMuscle = state.creature.muscles.find(muscle => muscle.id === state.editor.selectedMuscleId);
+    if (selectedJoint) {
+      setText("#selection-title", `Joint ${selectedJoint.id}`);
+      setText("#selection-detail", `Position ${Math.round(selectedJoint.x)}, ${Math.round(selectedJoint.y)}`);
+    } else if (selectedBone) {
+      setText("#selection-title", `Bone ${selectedBone.id}`);
+      setText("#selection-detail", `Connects joints ${selectedBone.startJointId} and ${selectedBone.endJointId}.`);
+    } else if (selectedMuscle) {
+      setText("#selection-title", `Muscle ${selectedMuscle.id}`);
+      setText("#selection-detail", `Connects bones ${selectedMuscle.startBoneId} and ${selectedMuscle.endBoneId}.`);
+    } else {
+      setText("#selection-title", "Nothing selected");
+      setText("#selection-detail", "Choose Select to inspect and move joints, bones, or muscles.");
+    }
+
+    const pending = state.editor.pendingJointIds;
+    const messages = {
+      select: "Drag joints to reshape your creature. Select a bone or muscle to inspect it.",
+      joint: "Click open space to place a joint, or click a bone to insert a joint into it.",
+      bone: pending.length ? "Select a second joint to connect the bone." : "Select two joints to connect them with a bone.",
+      muscle: pending.length ? "Select a second bone to connect the muscle." : "Select two bones to connect with a muscle.",
+      delete: "Select a free joint, a terminal bone, or a muscle to delete it.",
+    };
+    setText("#editor-status", messages[state.editor.tool]);
   }
 
   function saveCreatureDraft() {
     try {
       localStorage.setItem(`${CREATURE_STORAGE_KEY}-draft`, JSON.stringify(state.creature));
+      return true;
     } catch (error) {
       console.error("Creature draft could not be saved:", error);
-      setText("#editor-status", "Could not save this creature in browser storage.");
+      return false;
     }
   }
 
   function isValidCreature(creature) {
     if (!creature || typeof creature.name !== "string" || !Array.isArray(creature.joints) || !Array.isArray(creature.bones)
-      || creature.joints.length < 2 || creature.bones.length < 1 || creature.bones[0].parentBoneId !== null) return false;
-    const jointIds = new Set(creature.joints.map(joint => joint.id));
+      || (creature.muscles !== undefined && !Array.isArray(creature.muscles))) return false;
+    const jointIds = new Set();
+    for (const joint of creature.joints) {
+      if (!Number.isInteger(joint.id) || !Number.isFinite(joint.x) || !Number.isFinite(joint.y) || jointIds.has(joint.id)) return false;
+      jointIds.add(joint.id);
+    }
     const boneIds = new Set();
-    for (const bone of creature.bones) {
-      if (!jointIds.has(bone.startJointId) || !jointIds.has(bone.endJointId) || boneIds.has(bone.id)) return false;
-      if (bone.parentBoneId !== null && !boneIds.has(bone.parentBoneId)) return false;
+    for (let index = 0; index < creature.bones.length; index++) {
+      const bone = creature.bones[index];
+      if (!Number.isInteger(bone.id) || boneIds.has(bone.id) || !jointIds.has(bone.startJointId)
+        || !jointIds.has(bone.endJointId) || bone.startJointId === bone.endJointId) return false;
+      if (index === 0 ? bone.parentBoneId !== null : !boneIds.has(bone.parentBoneId)) return false;
+      const parent = creature.bones.find(item => item.id === bone.parentBoneId);
+      if (parent && ![parent.startJointId, parent.endJointId].includes(bone.startJointId)) return false;
       boneIds.add(bone.id);
     }
-    return creature.joints.every(joint => Number.isFinite(joint.x) && Number.isFinite(joint.y));
+    const muscleIds = new Set();
+    const rootId = creature.bones[0]?.id;
+    for (const muscle of creature.muscles ?? []) {
+      if (!Number.isInteger(muscle.id) || muscleIds.has(muscle.id) || muscle.startBoneId === muscle.endBoneId
+        || !boneIds.has(muscle.startBoneId) || !boneIds.has(muscle.endBoneId) || muscle.endBoneId === rootId) return false;
+      muscleIds.add(muscle.id);
+    }
+    return true;
   }
 
   function loadCreatureDraft() {
     try {
       const draft = localStorage.getItem(`${CREATURE_STORAGE_KEY}-draft`);
-      if (!draft) return;
+      if (!draft) return "";
       const creature = JSON.parse(draft);
-      if (!isValidCreature(creature)) throw new Error("Saved draft has an invalid skeleton.");
-      state.creature = creature;
+      if (!isValidCreature(creature)) throw new Error("Saved draft has an invalid structure.");
+      state.creature = normalizeCreature(creature);
+      return "";
     } catch (error) {
       console.error("Creature draft could not be loaded:", error);
-      setText("#editor-status", "Saved creature draft could not be loaded; starting with a new backbone.");
+      return "Saved creature draft could not be loaded; starting with an empty design.";
     }
   }
 
@@ -478,12 +573,34 @@
   function editorPoint(event) {
     const bounds = creatureEditor.getBoundingClientRect();
     return {
-      x: clamp((event.clientX - bounds.left) * 560 / bounds.width, 8, 552),
-      y: clamp((event.clientY - bounds.top) * 280 / bounds.height, 8, 272),
+      x: clamp((event.clientX - bounds.left) * 840 / bounds.width, 8, 832),
+      y: clamp((event.clientY - bounds.top) * 480 / bounds.height, 8, 472),
     };
   }
 
-  function splitBoneAt(boneId, point) {
+  function nextId(items) {
+    return items.reduce((largest, item) => Math.max(largest, item.id), 0) + 1;
+  }
+
+  function finishCreatureEdit(message) {
+    state.editor.pendingJointIds = [];
+    const saved = saveCreatureDraft();
+    resetPopulation(message);
+    if (!saved) setText("#editor-status", "Could not save this creature in browser storage.");
+    setText("#network-status", "Creature updated; network reset to match its current muscles.");
+  }
+
+  function placeJoint(point) {
+    pushUndo();
+    const joint = { id: nextId(state.creature.joints), x: point.x, y: point.y };
+    state.creature.joints.push(joint);
+    state.editor.selectedJointId = joint.id;
+    state.editor.selectedBoneId = null;
+    state.editor.selectedMuscleId = null;
+    finishCreatureEdit("Joint placed — connect it with a bone");
+  }
+
+  function insertJointOnBone(boneId, point) {
     const index = state.creature.bones.findIndex(bone => bone.id === boneId);
     const bone = state.creature.bones[index];
     const start = state.creature.joints.find(joint => joint.id === bone.startJointId);
@@ -491,65 +608,170 @@
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const lengthSquared = dx * dx + dy * dy;
-    if (lengthSquared < 36 * 36) {
-      setText("#editor-status", "That bone is too short to add an attachment joint.");
-      return false;
+    if (lengthSquared < (MIN_BONE_LENGTH * 2) ** 2) {
+      setText("#editor-status", "That bone is too short to insert another joint.");
+      return;
     }
     const rawT = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
-    const minT = 18 / Math.sqrt(lengthSquared);
+    const minT = MIN_BONE_LENGTH / Math.sqrt(lengthSquared);
     const t = clamp(rawT, minT, 1 - minT);
-    const joint = {
-      id: Math.max(...state.creature.joints.map(item => item.id)) + 1,
-      x: start.x + dx * t,
-      y: start.y + dy * t,
+    pushUndo();
+    const joint = { id: nextId(state.creature.joints), x: start.x + dx * t, y: start.y + dy * t };
+    const continuation = {
+      id: nextId(state.creature.bones),
+      startJointId: joint.id,
+      endJointId: bone.endJointId,
+      parentBoneId: bone.id,
     };
-    const nextBoneId = Math.max(...state.creature.bones.map(item => item.id)) + 1;
-    const continuation = { id: nextBoneId, startJointId: joint.id, endJointId: bone.endJointId, parentBoneId: bone.id };
-    state.editor.undoDesign = cloneCreature();
     state.creature.joints.push(joint);
     state.creature.bones[index] = { ...bone, endJointId: joint.id };
     state.creature.bones.splice(index + 1, 0, continuation);
     for (const child of state.creature.bones.slice(index + 2)) {
-      if (child.parentBoneId === bone.id && child.startJointId === bone.endJointId) {
-        child.parentBoneId = continuation.id;
-      }
+      if (child.parentBoneId === bone.id && child.startJointId === bone.endJointId) child.parentBoneId = continuation.id;
     }
-    state.editor.pendingAnchorId = joint.id;
     state.editor.selectedJointId = joint.id;
-    renderCreatureEditor();
+    state.editor.selectedBoneId = null;
+    state.editor.selectedMuscleId = null;
+    finishCreatureEdit("Joint inserted — connect bones or add a muscle");
+  }
+
+  function connectSelectedJoints() {
+    const [firstId, secondId] = state.editor.pendingJointIds;
+    if (firstId === secondId) {
+      setText("#editor-status", "Choose two different joints.");
+      return;
+    }
+    const firstJoint = state.creature.joints.find(joint => joint.id === firstId);
+    const secondJoint = state.creature.joints.find(joint => joint.id === secondId);
+    if (Math.hypot(firstJoint.x - secondJoint.x, firstJoint.y - secondJoint.y) < MIN_BONE_LENGTH) {
+      setText("#editor-status", `Choose joints at least ${MIN_BONE_LENGTH} px apart.`);
+      return;
+    }
+    const connectedIds = new Set(state.creature.bones.flatMap(bone => [bone.startJointId, bone.endJointId]));
+    let startJointId = firstId;
+    let endJointId = secondId;
+    let parentBoneId = null;
+    if (state.creature.bones.length) {
+      const firstConnected = connectedIds.has(firstId);
+      const secondConnected = connectedIds.has(secondId);
+      if (firstConnected === secondConnected) {
+        setText("#editor-status", "Connect one joint on the skeleton to one unconnected joint.");
+        state.editor.pendingJointIds = [];
+        renderCreatureEditor();
+        return;
+      }
+      startJointId = firstConnected ? firstId : secondId;
+      endJointId = firstConnected ? secondId : firstId;
+      const parentBone = [...state.creature.bones].reverse().find(bone =>
+        bone.endJointId === startJointId || bone.startJointId === startJointId
+      );
+      if (!parentBone) {
+        setText("#editor-status", "Could not find a parent bone for that joint.");
+        return;
+      }
+      parentBoneId = parentBone.id;
+    }
+    pushUndo();
+    const bone = { id: nextId(state.creature.bones), startJointId, endJointId, parentBoneId };
+    state.creature.bones.push(bone);
+    state.editor.selectedBoneId = bone.id;
+    state.editor.selectedJointId = null;
+    state.editor.selectedMuscleId = null;
+    finishCreatureEdit("Bone connected — add more joints or wire a muscle");
+  }
+
+  function connectSelectedBones() {
+    const [firstId, secondId] = state.editor.pendingJointIds;
+    if (firstId === secondId) {
+      setText("#editor-status", "Choose two different bones.");
+      return;
+    }
+    let startBoneId = firstId;
+    let endBoneId = secondId;
+    const rootId = state.creature.bones[0]?.id;
+    if (endBoneId === rootId) [startBoneId, endBoneId] = [endBoneId, startBoneId];
+    if (endBoneId === rootId) {
+      setText("#editor-status", "The root bone cannot be the controlled end of a muscle.");
+      return;
+    }
+    const exists = state.creature.muscles.some(muscle =>
+      (muscle.startBoneId === startBoneId && muscle.endBoneId === endBoneId)
+      || (muscle.startBoneId === endBoneId && muscle.endBoneId === startBoneId)
+    );
+    if (exists) {
+      setText("#editor-status", "Those bones already have a muscle connection.");
+      state.editor.pendingJointIds = [];
+      renderCreatureEditor();
+      return;
+    }
+    pushUndo();
+    const muscle = { id: nextId(state.creature.muscles), startBoneId, endBoneId };
+    state.creature.muscles.push(muscle);
+    state.editor.selectedMuscleId = muscle.id;
+    state.editor.selectedJointId = null;
+    state.editor.selectedBoneId = null;
+    finishCreatureEdit("Muscle connected — it now controls the second bone");
+  }
+
+  function deleteBone(boneId) {
+    const boneIndex = state.creature.bones.findIndex(bone => bone.id === boneId);
+    const bone = state.creature.bones[boneIndex];
+    if (!bone) return false;
+    if (boneIndex === 0 && state.creature.bones.length > 1) {
+      setText("#editor-status", "Remove the outer bones first; the root supports the whole skeleton.");
+      return false;
+    }
+    if (state.creature.bones.some(item => item.parentBoneId === boneId)) {
+      setText("#editor-status", "Remove this bone's connected end bones first.");
+      return false;
+    }
+    pushUndo();
+    state.creature.bones.splice(boneIndex, 1);
+    state.creature.muscles = state.creature.muscles.filter(muscle =>
+      muscle.startBoneId !== boneId && muscle.endBoneId !== boneId
+    );
+    const usedJoints = new Set(state.creature.bones.flatMap(item => [item.startJointId, item.endJointId]));
+    state.creature.joints = state.creature.joints.filter(joint => usedJoints.has(joint.id));
+    state.editor.selectedBoneId = null;
+    state.editor.selectedMuscleId = null;
+    finishCreatureEdit("Bone removed");
     return true;
   }
 
-  function addBranchEndpoint(point) {
-    const anchorId = state.editor.pendingAnchorId;
-    const anchor = state.creature.joints.find(joint => joint.id === anchorId);
-    if (Math.hypot(point.x - anchor.x, point.y - anchor.y) < 22) {
-      setText("#editor-status", "Place the new joint farther from its attachment point.");
+  function deleteSelection(target) {
+    const muscleElement = target.closest("[data-muscle-id]");
+    if (muscleElement) {
+      const muscleId = Number(muscleElement.dataset.muscleId);
+      pushUndo();
+      state.creature.muscles = state.creature.muscles.filter(muscle => muscle.id !== muscleId);
+      state.editor.selectedMuscleId = null;
+      finishCreatureEdit("Muscle removed");
       return;
     }
-    const parentBone = state.creature.bones.find(bone => bone.endJointId === anchorId);
-    if (!parentBone) {
-      setText("#editor-status", "Could not find the attachment bone; undo and try again.");
+    const boneElement = target.closest("[data-bone-id]");
+    if (boneElement) {
+      deleteBone(Number(boneElement.dataset.boneId));
       return;
     }
-    const joint = {
-      id: Math.max(...state.creature.joints.map(item => item.id)) + 1,
-      x: point.x,
-      y: point.y,
-    };
-    const bone = {
-      id: Math.max(...state.creature.bones.map(item => item.id)) + 1,
-      startJointId: anchorId,
-      endJointId: joint.id,
-      parentBoneId: parentBone.id,
-    };
-    state.creature.joints.push(joint);
-    state.creature.bones.push(bone);
-    state.editor.pendingAnchorId = null;
-    state.editor.selectedJointId = joint.id;
-    saveCreatureDraft();
-    renderCreatureEditor();
-    resetPopulation("Creature changed — fresh population ready");
+    const jointElement = target.closest("[data-joint-id]");
+    if (jointElement) {
+      const jointId = Number(jointElement.dataset.jointId);
+      const attachedBone = state.creature.bones.find(bone =>
+        bone.startJointId === jointId || bone.endJointId === jointId
+      );
+      if (attachedBone) {
+        if (attachedBone.endJointId !== jointId) {
+          setText("#editor-status", "Delete bones from their free endpoint toward the root.");
+          return;
+        }
+        deleteBone(attachedBone.id);
+      } else {
+        pushUndo();
+        state.creature.joints = state.creature.joints.filter(joint => joint.id !== jointId);
+        state.editor.selectedJointId = null;
+        finishCreatureEdit("Unconnected joint removed");
+      }
+    }
   }
 
   function countWeights(network) {
@@ -599,7 +821,7 @@
     const layerDescriptors = [
       { label: `INPUT · ${getSensorCount()} sensors`, fixed: true },
       ...state.layers.map((size, index) => ({ label: `HIDDEN ${index + 1}`, size, index })),
-      { label: `OUTPUT · ${getMotorBones().length} motors`, fixed: true },
+      { label: `OUTPUT · ${getMotorCount()} muscles`, fixed: true },
     ];
     for (const layer of layerDescriptors) {
       const row = document.createElement("label");
@@ -681,18 +903,63 @@
     state.cameraX = 0;
     state.generationCaption = message;
     setText("#generation-caption", message);
+    setText("#network-status", "Network is ready for the current creature and layer design.");
     renderCreatureEditor();
     renderLayerControls();
     refreshStats();
   }
 
+  function validateNetwork(network) {
+    if (!network || !Array.isArray(network.sizes) || !Array.isArray(network.weights)
+      || network.sizes.length < 2 || network.weights.length !== network.sizes.length - 1
+      || !network.sizes.every(size => Number.isInteger(size) && size >= 0)) {
+      throw new Error("Expected a network with sizes and weights arrays.");
+    }
+    if (network.sizes[0] !== getSensorCount() || network.sizes[network.sizes.length - 1] !== getMotorCount()) {
+      const outputLabel = getMotorCount() === 1 ? "muscle output" : "muscle outputs";
+      throw new Error(`Network must use ${getSensorCount()} inputs and ${getMotorCount()} ${outputLabel}.`);
+    }
+    const hidden = network.sizes.slice(1, -1);
+    if (hidden.length > MAX_HIDDEN_LAYERS || hidden.some(size => size < 1 || size > MAX_NODES)) {
+      throw new Error(`Use no more than ${MAX_HIDDEN_LAYERS} hidden layers, with 1–${MAX_NODES} nodes each.`);
+    }
+    for (let layerIndex = 0; layerIndex < network.weights.length; layerIndex++) {
+      const layer = network.weights[layerIndex];
+      if (!Array.isArray(layer) || layer.length !== network.sizes[layerIndex + 1]) {
+        throw new Error(`Weight layer ${layerIndex + 1} does not match the network sizes.`);
+      }
+      for (const nodeWeights of layer) {
+        if (!Array.isArray(nodeWeights) || nodeWeights.length !== network.sizes[layerIndex] + 1
+          || !nodeWeights.every(weight => Number.isFinite(weight))) {
+          throw new Error(`Each node in weight layer ${layerIndex + 1} needs finite weights and one bias.`);
+        }
+      }
+    }
+    return { sizes: [...network.sizes], weights: network.weights.map(layer => layer.map(node => [...node])) };
+  }
+
+  function useUploadedNetwork(network) {
+    state.layers = network.sizes.slice(1, -1);
+    resetPopulation("Imported network — ready to simulate");
+    state.champion = cloneNetwork(network);
+    state.population = Array.from({ length: state.populationSize }, (_, index) =>
+      index === 0 ? cloneNetwork(network) : mutate(cloneNetwork(network))
+    );
+    state.championFitness = null;
+    state.championDistance = null;
+    state.averageDistance = null;
+    renderLayerControls();
+    refreshStats();
+  }
+
   function setEditorEnabled(enabled) {
-    document.querySelectorAll(".design-panel input, .design-panel select, .creature-tools button, .creature-save button, .evolution-panel input, .evolution-panel select, #add-layer").forEach(control => {
+    document.querySelectorAll(".builder-page input, .builder-page select, .builder-page button, .network-page input, .network-page button, .evolution-panel input, .evolution-panel select").forEach(control => {
       control.disabled = !enabled;
     });
     if (enabled) {
-      document.querySelector("#undo-edit").disabled = !state.editor.undoDesign;
+      document.querySelector("#undo-edit").disabled = !state.editor.history.length;
       document.querySelector("#load-creature").disabled = !document.querySelector("#saved-creatures").value;
+      document.querySelector("#add-layer").disabled = state.layers.length >= MAX_HIDDEN_LAYERS;
     }
   }
 
@@ -777,6 +1044,28 @@
       y: groundY - point.y * scale,
     });
     const pose = creaturePose(trial);
+    const poseById = new Map(pose.map(segment => [segment.id, segment]));
+    for (const muscle of state.creature.muscles) {
+      const startSegment = poseById.get(muscle.startBoneId);
+      const endSegment = poseById.get(muscle.endBoneId);
+      if (!startSegment || !endSegment) continue;
+      const start = pointOnCanvas({
+        x: (startSegment.start.x + startSegment.end.x) / 2,
+        y: (startSegment.start.y + startSegment.end.y) / 2,
+      });
+      const end = pointOnCanvas({
+        x: (endSegment.start.x + endSegment.end.x) / 2,
+        y: (endSegment.start.y + endSegment.end.y) / 2,
+      });
+      context.strokeStyle = "#ff9879";
+      context.lineWidth = 2;
+      context.setLineDash([5, 4]);
+      context.beginPath();
+      context.moveTo(start.x, start.y);
+      context.lineTo(end.x, end.y);
+      context.stroke();
+      context.setLineDash([]);
+    }
     for (let index = 0; index < pose.length; index++) {
       const segment = pose[index];
       const start = pointOnCanvas(segment.start);
@@ -794,6 +1083,13 @@
         context.arc(point.x, point.y, 3.5, 0, Math.PI * 2);
         context.fill();
       }
+    }
+    if (!pose.length) {
+      context.fillStyle = "#91a0ad";
+      context.font = "13px system-ui, sans-serif";
+      context.textAlign = "center";
+      context.fillText("Build a creature in the Creature Builder", width / 2, height * 0.42);
+      context.textAlign = "left";
     }
 
     context.fillStyle = "#72808a";
@@ -894,16 +1190,13 @@
     }
   }
 
-  document.querySelector("#tool-select").addEventListener("click", () => {
-    state.editor.tool = "select";
-    state.editor.pendingAnchorId = null;
-    renderCreatureEditor();
-  });
-  document.querySelector("#tool-branch").addEventListener("click", () => {
-    state.editor.tool = "branch";
-    state.editor.pendingAnchorId = null;
-    renderCreatureEditor();
-  });
+  for (const tool of ["select", "joint", "bone", "muscle", "delete"]) {
+    document.querySelector(`#tool-${tool}`).addEventListener("click", () => {
+      state.editor.tool = tool;
+      state.editor.pendingJointIds = [];
+      renderCreatureEditor();
+    });
+  }
   creatureEditor.addEventListener("pointerdown", event => {
     if (state.editor.tool !== "select") return;
     const jointElement = event.target.closest("[data-joint-id]");
@@ -924,10 +1217,10 @@
       const other = state.creature.joints.find(item =>
         item.id === (bone.startJointId === joint.id ? bone.endJointId : bone.startJointId)
       );
-      if (Math.hypot(point.x - other.x, point.y - other.y) < 14) return;
+      if (Math.hypot(point.x - other.x, point.y - other.y) < 22) return;
     }
     if (point.x === joint.x && point.y === joint.y) return;
-    if (!state.editor.dragMoved) state.editor.undoDesign = cloneCreature();
+    if (!state.editor.dragMoved) pushUndo();
     state.editor.dragMoved = true;
     joint.x = point.x;
     joint.y = point.y;
@@ -939,52 +1232,74 @@
     state.editor.draggingJointId = null;
     state.editor.dragMoved = false;
     if (moved) {
-      saveCreatureDraft();
-      resetPopulation("Creature changed — fresh population ready");
-    } else {
-      state.editor.undoDesign = null;
-      renderCreatureEditor();
-    }
+      finishCreatureEdit("Creature changed — fresh population ready");
+    } else renderCreatureEditor();
   };
   creatureEditor.addEventListener("pointerup", finishJointDrag);
   creatureEditor.addEventListener("pointercancel", finishJointDrag);
   creatureEditor.addEventListener("click", event => {
-    if (state.editor.tool !== "branch") return;
+    const jointElement = event.target.closest("[data-joint-id]");
     const boneElement = event.target.closest("[data-bone-id]");
-    if (state.editor.pendingAnchorId !== null) {
-      if (boneElement) {
-        setText("#editor-status", "Click open space to place the new limb joint.");
-        return;
-      }
-      addBranchEndpoint(editorPoint(event));
+    const muscleElement = event.target.closest("[data-muscle-id]");
+    if (state.editor.tool === "select") {
+      state.editor.pendingJointIds = [];
+      state.editor.selectedJointId = jointElement ? Number(jointElement.dataset.jointId) : null;
+      state.editor.selectedBoneId = boneElement && !muscleElement ? Number(boneElement.dataset.boneId) : null;
+      state.editor.selectedMuscleId = muscleElement ? Number(muscleElement.dataset.muscleId) : null;
+      renderCreatureEditor();
       return;
     }
-    if (boneElement) {
-      if (splitBoneAt(Number(boneElement.dataset.boneId), editorPoint(event))) {
-        saveCreatureDraft();
-        resetPopulation("Attachment joint placed — extend the new limb");
+    if (state.editor.tool === "delete") {
+      deleteSelection(event.target);
+      return;
+    }
+    if (state.editor.tool === "joint") {
+      if (muscleElement) return;
+      if (boneElement) insertJointOnBone(Number(boneElement.dataset.boneId), editorPoint(event));
+      else if (!jointElement) placeJoint(editorPoint(event));
+      return;
+    }
+    if (state.editor.tool === "bone" && jointElement) {
+      const jointId = Number(jointElement.dataset.jointId);
+      if (!state.editor.pendingJointIds.length) {
+        state.editor.pendingJointIds = [jointId];
+        state.editor.selectedJointId = jointId;
+        renderCreatureEditor();
+      } else {
+        state.editor.pendingJointIds.push(jointId);
+        connectSelectedJoints();
+      }
+      return;
+    }
+    if (state.editor.tool === "muscle" && boneElement && !muscleElement) {
+      const boneId = Number(boneElement.dataset.boneId);
+      if (!state.editor.pendingJointIds.length) {
+        state.editor.pendingJointIds = [boneId];
+        state.editor.selectedBoneId = boneId;
+        renderCreatureEditor();
+      } else {
+        state.editor.pendingJointIds.push(boneId);
+        connectSelectedBones();
       }
     }
   });
   document.querySelector("#undo-edit").addEventListener("click", () => {
-    if (!state.editor.undoDesign) return;
-    state.creature = cloneCreature(state.editor.undoDesign);
-    state.editor.undoDesign = null;
-    state.editor.pendingAnchorId = null;
-    saveCreatureDraft();
-    resetPopulation("Edit undone — fresh population ready");
+    if (!state.editor.history.length) return;
+    state.creature = state.editor.history.pop();
+    state.editor.pendingJointIds = [];
+    state.editor.selectedJointId = null;
+    state.editor.selectedBoneId = null;
+    state.editor.selectedMuscleId = null;
+    finishCreatureEdit("Edit undone — fresh population ready");
   });
   document.querySelector("#reset-creature").addEventListener("click", () => {
-    state.editor.undoDesign = cloneCreature();
-    state.editor.pendingAnchorId = null;
+    pushUndo();
+    state.editor.pendingJointIds = [];
     state.editor.selectedJointId = null;
-    state.creature = {
-      name: state.creature.name,
-      joints: [{ id: 1, x: 220, y: 140 }, { id: 2, x: 340, y: 140 }],
-      bones: [{ id: 1, startJointId: 1, endJointId: 2, parentBoneId: null }],
-    };
-    saveCreatureDraft();
-    resetPopulation("New backbone ready — add limbs to begin");
+    state.editor.selectedBoneId = null;
+    state.editor.selectedMuscleId = null;
+    state.creature = { name: state.creature.name, joints: [], bones: [], muscles: [] };
+    finishCreatureEdit("Canvas cleared — start with a joint");
   });
   document.querySelector("#save-creature").addEventListener("click", () => {
     const name = document.querySelector("#creature-name").value.trim();
@@ -1001,10 +1316,12 @@
       else creatures.push(savedCreature);
       localStorage.setItem(CREATURE_STORAGE_KEY, JSON.stringify(creatures));
       state.creature.name = name;
-      saveCreatureDraft();
+      const draftSaved = saveCreatureDraft();
       renderSavedCreatures();
       renderCreatureEditor();
-      setText("#editor-status", `"${name}" saved in this browser.`);
+      setText("#editor-status", draftSaved
+        ? `"${name}" saved in this browser.`
+        : `"${name}" saved to the library, but the current draft could not be saved.`);
     } catch (error) {
       console.error("Creature could not be saved:", error);
       setText("#editor-status", "Could not save this creature in browser storage.");
@@ -1018,17 +1335,71 @@
         setText("#editor-status", "Choose a saved creature to load.");
         return;
       }
-      state.creature = cloneCreature(creature);
+      state.creature = normalizeCreature(creature);
       document.querySelector("#creature-name").value = state.creature.name;
-      state.editor.undoDesign = null;
-      state.editor.pendingAnchorId = null;
-      saveCreatureDraft();
+      state.editor.history = [];
+      state.editor.pendingJointIds = [];
+      const draftSaved = saveCreatureDraft();
       resetPopulation(`Loaded ${creature.name} — fresh population ready`);
+      if (!draftSaved) setText("#editor-status", "Creature loaded, but the current draft could not be saved.");
     } catch (error) {
       console.error("Creature could not be loaded:", error);
       setText("#editor-status", "Could not load the selected creature.");
     }
   });
+
+  document.querySelector("#network-upload-button").addEventListener("click", () => {
+    document.querySelector("#network-file").click();
+  });
+  document.querySelector("#network-file").addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 2_000_000) throw new Error("Network file must be smaller than 2 MB.");
+      const imported = validateNetwork(JSON.parse(await file.text()));
+      useUploadedNetwork(imported);
+      setText("#network-status", `Loaded ${file.name} (${imported.sizes.join(" → ")}).`);
+    } catch (error) {
+      console.error("Network import failed:", error);
+      setText("#network-status", error instanceof SyntaxError
+        ? "Network file is not valid JSON."
+        : error.message || "Network could not be imported.");
+    } finally {
+      event.target.value = "";
+    }
+  });
+  document.querySelector("#network-download").addEventListener("click", () => {
+    const network = state.champion ?? state.population[0];
+    if (!network) {
+      setText("#network-status", "There is no network to export yet.");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(network, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${state.creature.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "creature"}-network.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setText("#network-status", "Current network exported as JSON.");
+  });
+
+  function showPage() {
+    const availablePages = ["builder", "network", "simulator"];
+    const requestedPage = window.location.hash.slice(1);
+    const activePage = availablePages.includes(requestedPage) ? requestedPage : "builder";
+    for (const page of availablePages) {
+      document.querySelector(`#page-${page}`).hidden = page !== activePage;
+      const link = document.querySelector(`[data-page-link="${page}"]`);
+      link.classList.toggle("active", page === activePage);
+      if (page === activePage) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    if (!availablePages.includes(requestedPage)) window.location.hash = "#builder";
+    if (activePage === "simulator") resizedCanvas();
+  }
+  window.addEventListener("hashchange", showPage);
+  showPage();
 
   document.querySelector("#add-layer").addEventListener("click", () => {
     if (state.layers.length >= MAX_HIDDEN_LAYERS) return;
@@ -1078,12 +1449,13 @@
     refreshStats();
   });
 
-  loadCreatureDraft();
+  const draftLoadWarning = loadCreatureDraft();
   document.querySelector("#creature-name").value = state.creature.name;
   renderSavedCreatures();
   updateStrategyControls();
   renderLayerControls();
   resetPopulation("Ready to evolve");
+  if (draftLoadWarning) setText("#editor-status", draftLoadWarning);
   window.addEventListener("resize", () => resizedCanvas());
   window.requestAnimationFrame(tick);
 })();
