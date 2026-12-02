@@ -7,6 +7,7 @@ import { CreatureTrainer } from './evolution.mjs';
 import { createSharedPhysics, createCreatureWorld, evaluateGenome } from './creature-world.mjs';
 import { CreatureNetwork } from './controller.mjs';
 import { exampleDesign } from './design.mjs';
+import { refinePolicy } from './reinforcement.mjs';
 
 const factory = await loadPhysXFactory();
 let count = 0;
@@ -79,6 +80,28 @@ await test('changing episode duration preserves the population and generation', 
 
     await assert.rejects(() => trainer.setSeconds(0), RangeError);
     assert.equal(trainer.seconds, 2);
+  } finally { trainer.close(); }
+});
+
+await test('reward-guided policy search evaluates perturbations in real PhysX worlds', async () => {
+  const trainer = new CreatureTrainer({
+    factory, design: exampleDesign(),
+    populationSize: 2, seconds: 1, seed: 23,
+  });
+  try {
+    await trainer.init();
+    const weights = trainer.population.networks[0].weights.slice();
+    const [baseline] = await trainer.evaluateGenomes([weights]);
+    let yields = 0;
+    const result = await refinePolicy(trainer, weights, baseline, {
+      episodes: 1,
+      learningRate: 0.02,
+      seed: 29,
+      yieldControl: () => { yields++; },
+    });
+    assert.equal(result.weights.length, weights.length);
+    assert.ok(Number.isFinite(result.stats.unclampedFitness));
+    assert.ok(yields > 0);
   } finally { trainer.close(); }
 });
 

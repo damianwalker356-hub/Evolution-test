@@ -1,4 +1,4 @@
-import {validateDesign,parseDesign,emptyDesign,nextID,removeComponent,exampleDesign} from './design.mjs';
+import {validateDesign,parseDesign,emptyDesign,nextID,removeComponent,splitBoneAt,exampleDesign} from './design.mjs';
 import {fromInput,toDisplay,fieldLabel,isPercentField} from './property-edit.mjs';
 const $=id=>document.getElementById(id),canvas=$('view'),ctx=canvas.getContext('2d');
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -37,7 +37,7 @@ function draw(){
 }
 canvas.onpointerdown=e=>{
  if(!e.isPrimary)return;canvas.setPointerCapture(e.pointerId);const p=world(e);
- if(tool==='joint'){try{const d=clone(design);d.joints.push({id:nextID(d.joints),x:p.x,y:p.y,weight:1,penalty:0});commit(d);say('Joint added.');}catch(err){say(err.message);}return;}
+ if(tool==='joint'){const bone=nearest(p,'bones');try{if(bone){const d=splitBoneAt(design,bone.id,p.x,p.y),added=d.joints.find(j=>!design.joints.some(old=>old.id===j.id));commit(d);selected=added?{kind:'joints',id:added.id}:null;refresh();say('Joint inserted into bone. Use Bone to attach a new limb.');}else{const d=clone(design);d.joints.push({id:nextID(d.joints),x:p.x,y:p.y,weight:1,penalty:0});commit(d);say('Joint added.');}}catch(err){say(err.message);}return;}
  if(tool==='delete'){for(const kind of ['joints','bones','muscles']){const hit=nearest(p,kind);if(hit){try{commit(removeComponent(design,kind,hit.id));selected=pending=null;refresh();say('Removed.');}catch(err){say(err.message);}return;}}return;}
  if(tool==='bone'||tool==='muscle'){const kind=tool==='bone'?'joints':'bones',hit=nearest(p,kind);if(!hit){say(`Tap ${tool==='bone'?'a joint':'a bone center'}.`);return;}if(!pending){pending={kind,id:hit.id};say('Tap the second endpoint.');draw();return;}try{const d=clone(design);if(tool==='bone')d.bones.push({id:nextID(d.bones),startJointID:pending.id,endJointID:hit.id,weight:1,legacy:false,wing:false,inverted:false});else d.muscles.push({id:nextID(d.muscles),startBoneID:pending.id,endBoneID:hit.id,strength:1500,canExpand:true,userID:''});commit(d);say('Connection added.');}catch(err){say(err.message);}pending=null;draw();return;}
  selected=null;for(const kind of ['joints','bones','muscles']){const hit=nearest(p,kind);if(hit){selected={kind,id:hit.id};break;}}

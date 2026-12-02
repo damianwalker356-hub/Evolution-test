@@ -26,7 +26,7 @@
     <main>
       <section class="workspace-page active" id="page-builder" aria-labelledby="builder-title">
         <div class="page-heading">
-          <div><p class="eyebrow">CREATURE STUDIO / 01</p><h1 id="builder-title">Build a body from scratch.</h1><p class="page-intro">Place joints, join them with bones, then connect bones with muscles. Every part is yours to shape.</p></div>
+          <div><p class="eyebrow">CREATURE STUDIO / 01</p><h1 id="builder-title">Build a body from scratch.</h1><p class="page-intro">Place joints, join them with bones, and connect bones with muscles. Split an existing bone to branch a new limb.</p></div>
           <div class="heading-actions"><button class="button secondary" id="gear" type="button">Design files <span>↗</span></button><button class="button secondary" id="help" type="button">Guide</button></div>
         </div>
         <div class="builder-layout">
@@ -34,7 +34,7 @@
             <div class="editor-toolbar">
               <div class="tool-group" role="toolbar" aria-label="Creature editing tools">
                 <button class="tool-button" data-tool="select" type="button" aria-pressed="true" title="Select and move">Select</button>
-                <button class="tool-button" data-tool="joint" type="button" aria-pressed="false" title="Place a joint">Joint <kbd>J</kbd></button>
+                <button class="tool-button" data-tool="joint" type="button" aria-pressed="false" title="Place a joint or split a bone to branch a limb">Joint <kbd>J</kbd></button>
                 <button class="tool-button" data-tool="bone" type="button" aria-pressed="false" title="Connect two joints with a bone">Bone <kbd>B</kbd></button>
                 <button class="tool-button" data-tool="muscle" type="button" aria-pressed="false" title="Connect two bones with a muscle">Muscle <kbd>M</kbd></button>
                 <button class="tool-button delete-tool" data-tool="delete" type="button" aria-pressed="false" title="Delete a component">Delete</button>
@@ -72,7 +72,7 @@
 
       <section class="workspace-page" id="page-network" aria-labelledby="network-title" hidden>
         <div class="page-heading">
-          <div><p class="eyebrow">CREATURE STUDIO / 02</p><h1 id="network-title">Design its nervous system.</h1><p class="page-intro">Connect eleven body sensors through hidden layers to muscle controls and the creature’s ground sensor.</p></div>
+          <div><p class="eyebrow">CREATURE STUDIO / 02</p><h1 id="network-title">Design its nervous system.</h1><p class="page-intro">Connect eleven body sensors through hidden layers to muscle controls and the ray-angle output.</p></div>
           <button class="button secondary" type="button" data-route="builder">← Back to creature</button>
         </div>
         <div class="network-layout">
@@ -83,7 +83,7 @@
             <div id="layer-controls" class="layer-controls"></div>
             <div class="inline-actions"><button class="button secondary" id="add-layer" type="button">＋ Add hidden layer</button><button class="button quiet" id="remove-layer" type="button">Remove last layer</button></div>
             <div class="network-canvas" id="network-graph" role="img" aria-label="Visual diagram of the neural network"></div>
-            <p class="small muted" id="network-summary">11 sensor inputs · 1 ground sensor output</p>
+            <p class="small muted" id="network-summary">11 sensor inputs · 0 muscle controls · 1 ray-angle output</p>
           </section>
           <aside class="network-side">
             <section class="surface">
@@ -130,8 +130,14 @@
           <aside class="simulator-sidebar">
             <section class="surface">
               <div class="section-title"><span class="eyebrow">TRAINING SETUP</span><h2>Generation settings</h2></div>
+              <label class="control-row" for="learning-strategy"><span>Learning approach</span><select id="learning-strategy"><option value="hybrid" selected>Evolution + reinforcement learning</option><option value="evolution">Evolution only</option></select></label>
+              <p class="small muted" id="strategy-description">Reward-guided policy search refines each generation’s champion before it is archived.</p>
+              <div id="reinforcement-settings">
+                <label class="control-row" for="learning-rate"><span>RL learning rate <output id="learning-rate-value">0.03</output></span><input id="learning-rate" type="range" min="0.01" max="0.10" step="0.01" value="0.03"></label>
+                <label class="control-row" for="rl-episodes"><span>RL exploration pairs <output id="rl-episodes-value">4</output></span><input id="rl-episodes" type="range" min="2" max="8" step="2" value="4"></label>
+              </div>
               <label class="control-row" for="generation-seconds"><span>Physics time per creature <output id="generation-seconds-value">4 s</output></span><input id="generation-seconds" type="range" min="1" max="20" step="1" value="4"></label>
-              <p class="small muted">Each candidate gets this many simulated seconds. Generations advance automatically after evaluation.</p>
+              <p class="small muted">Each candidate gets this many simulated seconds. Automatic evolution advances after genetic evaluation and optional RL refinement.</p>
               <label class="control-row" for="population-size"><span>Population size <output id="population-size-value">8</output></span><input id="population-size" type="range" min="4" max="24" step="2" value="8"></label>
               <label class="control-row" for="mutation-rate"><span>Mutation rate <output id="mutation-rate-value">18%</output></span><input id="mutation-rate" type="range" min="5" max="45" step="1" value="18"></label>
             </section>
@@ -156,7 +162,7 @@
 
     <dialog id="helpDialog" class="modal">
       <div class="modal-header"><div><p class="eyebrow">QUICK GUIDE</p><h2>Build, connect, evolve.</h2></div><button class="icon-button" id="closeHelp" type="button" aria-label="Close">×</button></div>
-      <ol class="guide-list"><li><strong>Place joints.</strong> Choose Joint and click the canvas. Drag joints to refine their positions.</li><li><strong>Connect bones.</strong> Choose Bone, then click two different joints.</li><li><strong>Attach muscles.</strong> Choose Muscle, then click the centers of two different bones.</li><li><strong>Design its network.</strong> Set hidden layers or import a compatible neural network JSON.</li><li><strong>Evolve.</strong> The PhysX trainer evaluates a population, breeds the next generation, and archives every champion.</li></ol>
+      <ol class="guide-list"><li><strong>Place joints.</strong> Choose Joint and click open canvas. Click an existing bone to split it and create a branch point.</li><li><strong>Connect bones.</strong> Choose Bone, then click two different joints.</li><li><strong>Attach muscles.</strong> Choose Muscle, then click the centers of two different bones.</li><li><strong>Design its network.</strong> Set hidden layers or import a compatible neural network JSON.</li><li><strong>Evolve and refine.</strong> PhysX evaluates a population; optional reward-guided policy search refines its champion before it is archived.</li></ol>
     </dialog>
 
     <dialog id="best-dialog" class="modal best-modal">

@@ -20,5 +20,20 @@ export function validateDesign(d){
 export function parseDesign(s){if(typeof s!=='string'||s.length>2000000)fail('Design exceeds 2 MB text limit');return validateDesign(JSON.parse(s));}
 export const emptyDesign=()=>({name:'Unnamed creature',joints:[],bones:[],muscles:[],decorations:[]});
 export const nextID=a=>id(a.reduce((n,x)=>Math.max(n,x.id),-1)+1);
+export function splitBoneAt(design,boneID,x,y){
+ const d=validateDesign(design),bone=d.bones.find(item=>item.id===id(boneID));
+ if(!bone)fail('Bone not found');
+ x=number(x,-10000,10000);y=number(y,-10000,10000);
+ const start=d.joints.find(joint=>joint.id===bone.startJointID),end=d.joints.find(joint=>joint.id===bone.endJointID);
+ const dx=end.x-start.x,dy=end.y-start.y,length=Math.hypot(dx,dy);
+ const t=Math.max(0,Math.min(1,((x-start.x)*dx+(y-start.y)*dy)/(length*length)));
+ if(Math.min(t,1-t)*length<.25)fail('Place the joint at least 0.25 units from either end of the bone');
+ const joint={id:nextID(d.joints),x:start.x+dx*t,y:start.y+dy*t,weight:1,penalty:0};
+ const oldEnd=bone.endJointID;
+ bone.endJointID=joint.id;
+ d.joints.push(joint);
+ d.bones.push({...bone,id:nextID(d.bones),startJointID:joint.id,endJointID:oldEnd});
+ return validateDesign(d);
+}
 export function removeComponent(d,kind,target){d=validateDesign(d);if(!['joints','bones','muscles','decorations'].includes(kind))fail('Unknown component');d[kind]=d[kind].filter(x=>x.id!==target);const js=new Set(d.joints.map(x=>x.id));d.bones=d.bones.filter(b=>js.has(b.startJointID)&&js.has(b.endJointID));const bs=new Set(d.bones.map(x=>x.id));d.muscles=d.muscles.filter(m=>bs.has(m.startBoneID)&&bs.has(m.endBoneID));d.decorations=d.decorations.filter(a=>bs.has(a.boneID));return validateDesign(d);}
 export function exampleDesign(){return validateDesign({name:'Three-joint creature',joints:[{id:0,x:-2,y:1,weight:1},{id:1,x:0,y:4,weight:1},{id:2,x:2,y:1,weight:1}],bones:[{id:0,startJointID:0,endJointID:1,weight:1,legacy:false},{id:1,startJointID:1,endJointID:2,weight:1,legacy:false}],muscles:[{id:0,startBoneID:0,endBoneID:1,strength:1500,canExpand:true}],decorations:[]});}

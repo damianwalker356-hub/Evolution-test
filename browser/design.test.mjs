@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {validateDesign,parseDesign,emptyDesign,nextID,removeComponent,exampleDesign} from './design.mjs';
+import {validateDesign,parseDesign,emptyDesign,nextID,removeComponent,splitBoneAt,exampleDesign} from './design.mjs';
 let n=0;const test=(s,fn)=>{fn();n++;console.log('PASS '+s);};const edit=fn=>{const d=exampleDesign();fn(d);return d;};
 test('empty draft valid',()=>assert.deepEqual(validateDesign(emptyDesign()),emptyDesign()));
 test('JSON roundtrip',()=>assert.deepEqual(parseDesign(JSON.stringify(exampleDesign())),exampleDesign()));
@@ -21,4 +21,6 @@ test('integer strength required',()=>assert.throws(()=>validateDesign(edit(d=>d.
 test('decorations retained',()=>{const d=edit(d=>d.decorations=[{id:0,boneID:0,x:0,y:0,s:1,r:0,fX:false,fY:false,dT:41}]);assert.deepEqual(parseDesign(JSON.stringify(d)),d);});
 test('file bound enforced',()=>assert.throws(()=>parseDesign(' '.repeat(2000001))));
 test('malformed JSON rejected',()=>assert.throws(()=>parseDesign('invalid')));
+test('splitting a bone inserts a joint and preserves attached muscles',()=>{const d=exampleDesign(),split=splitBoneAt(d,0,-1,2.5);assert.equal(split.joints.length,4);assert.equal(split.bones.length,3);assert.equal(split.bones[0].endJointID,3);assert.equal(split.bones[2].startJointID,3);assert.equal(split.bones[2].endJointID,1);assert.deepEqual(split.muscles,d.muscles);assert.equal(d.bones.length,2);});
+test('splitting too close to a bone endpoint is rejected',()=>assert.throws(()=>splitBoneAt(exampleDesign(),0,-1.99,1.015),/0.25 units/));
 console.log(`${n} design tests passed. Not browser or physics integration tests.`);

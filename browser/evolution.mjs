@@ -104,26 +104,23 @@ export class CreatureTrainer {
     return this;
   }
 
-  // Simulates every creature of the current generation once and creates the
-  // next generation. Returns the generation report.
-  async runGeneration({ yieldControl } = {}) {
+  // Evaluates arbitrary genomes through the reusable PhysX world batch.
+  async evaluateGenomes(genomes, { yieldControl } = {}) {
     if (!this.worlds) throw new Error('Trainer not initialized');
+    if (!Array.isArray(genomes) || genomes.length === 0
+      || genomes.some(genome => !(genome instanceof Float32Array))) {
+      throw new TypeError('At least one Float32Array genome is required');
+    }
     if (yieldControl !== undefined && typeof yieldControl !== 'function') {
       throw new TypeError('yieldControl must be a function');
     }
-    const fitness = new Float32Array(this.populationSize);
-    const stats = [];
-    const generationNetworks = this.population.networks;
-    const batches = Math.ceil(this.populationSize / this.batchSize);
+    const stats = new Array(genomes.length);
+    const batches = Math.ceil(genomes.length / this.worlds.length);
     let steps = 0;
     for (let batch = 0; batch < batches; batch++) {
-      const start = batch * this.batchSize;
-      const count = Math.min(this.batchSize, this.populationSize - start);
-      // Apply this batch's chromosomes to the reusable worlds.
-      for (let i = 0; i < count; i++) {
-        this.worlds[i].reset(this.population.networks[start + i].weights);
-      }
-      // Step the whole batch simultaneously until every episode ends.
+      const start = batch * this.worlds.length;
+      const count = Math.min(this.worlds.length, genomes.length - start);
+      for (let i = 0; i < count; i++) this.worlds[i].reset(genomes[start + i]);
       let running = true;
       while (running) {
         running = false;
@@ -134,14 +131,20 @@ export class CreatureTrainer {
           await yieldControl({ batch: batch + 1, batches, steps });
         }
       }
-      for (let i = 0; i < count; i++) {
-        const result = this.worlds[i].statistics();
-        stats.push(result);
-        // CreaturePopulation.advance requires nonnegative fitness; the
-        // world already clamps to [0, 1] as RunningObjectiveTracker does.
-        fitness[start + i] = result.fitness;
-      }
+      for (let i = 0; i < count; i++) stats[start + i] = this.worlds[i].statistics();
     }
+    return stats;
+  }
+
+  // Simulates every creature of the current generation once and creates the
+  // next generation. Returns the generation report.
+  async runGeneration({ yieldControl } = {}) {
+    if (!this.worlds) throw new Error('Trainer not initialized');
+    const generationNetworks = this.population.networks;
+    const stats = await this.evaluateGenomes(generationNetworks.map(network => network.weights), { yieldControl });
+    // CreaturePopulation.advance requires nonnegative fitness; the world
+    // already clamps to [0, 1] as RunningObjectiveTracker does.
+    const fitness = Float32Array.from(stats, result => result.fitness);
     this.population.advance(fitness);
     const ranked = stats
       .map((s, i) => ({ index: i, stats: s }))

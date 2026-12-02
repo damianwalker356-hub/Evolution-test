@@ -5,6 +5,7 @@ import { loadPhysXFactory } from './browser/physx-load.mjs';
 import { CreatureNetwork } from './browser/controller.mjs';
 import { createRandom } from './browser/genetics.mjs';
 import { networkLayers, parseNetwork, serializeNetwork } from './browser/network-format.mjs';
+import { refinePolicy } from './browser/reinforcement.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_ARCHIVED_GENERATIONS = 100;
@@ -23,6 +24,9 @@ const state = {
   generationSeconds: 4,
   populationSize: 8,
   mutationRate: 0.18,
+  learningStrategy: 'hybrid',
+  learningRate: 0.03,
+  rlEpisodes: 4,
   training: false,
   auto: false,
   playing: true,
@@ -153,7 +157,7 @@ subscribeDesign(design => {
 });
 
 function setEditorLocked(locked) {
-  document.querySelectorAll('[data-tool], #name, #undo, #redo, #fit, #zoomIn, #zoomOut, #gear, #help, #new, #example, #save, #restore, #import, #export, #add-layer, #remove-layer, #import-network-button, #network-file, #export-network').forEach(control => {
+  document.querySelectorAll('[data-tool], #name, #undo, #redo, #fit, #zoomIn, #zoomOut, #gear, #help, #new, #example, #save, #restore, #import, #export, #add-layer, #remove-layer, #import-network-button, #network-file, #export-network, #learning-strategy').forEach(control => {
     control.disabled = locked;
   });
   $('view').style.pointerEvents = locked ? 'none' : '';
@@ -239,6 +243,32 @@ function drawNetworkGraph() {
   $('network-summary').textContent = `11 sensor inputs · ${outputCount} muscle controls · 1 ray-angle output`;
 }
 
+function renderStrategy() {
+  const enabled = state.learningStrategy === 'hybrid';
+  $('reinforcement-settings').hidden = !enabled;
+  $('strategy-description').textContent = enabled
+    ? 'Reward-guided policy search refines each generation’s champion before it is archived.'
+    : 'Genetic selection and mutation are used without reinforcement-learning refinement.';
+}
+
+$('learning-strategy').addEventListener('change', event => {
+  state.learningStrategy = event.target.value;
+  renderStrategy();
+});
+$('learning-rate').addEventListener('input', event => {
+  $('learning-rate-value').textContent = Number(event.target.value).toFixed(2);
+});
+$('learning-rate').addEventListener('change', event => {
+  state.learningRate = Number(event.target.value);
+});
+$('rl-episodes').addEventListener('input', event => {
+  $('rl-episodes-value').textContent = event.target.value;
+});
+$('rl-episodes').addEventListener('change', event => {
+  state.rlEpisodes = Number(event.target.value);
+});
+renderStrategy();
+
 $('add-layer').addEventListener('click', () => {
   if (state.training || state.hiddenLayers.length >= 4) return;
   state.hiddenLayers.push(8);
@@ -323,7 +353,7 @@ function renderHistory() {
     const name = document.createElement('span');
     name.textContent = `Generation ${report.generation}`;
     const score = document.createElement('strong');
-    score.textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m`;
+    score.textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m${report.reinforcement?.improved ? ' · RL +' : report.reinforcement?.failed ? ' · RL failed' : ''}`;
     button.append(name, score);
     button.addEventListener('click', () => { void viewGeneration(report.generation); });
     host.append(button);
@@ -348,7 +378,8 @@ function renderBestList() {
     const title = document.createElement('strong');
     title.textContent = `Generation ${report.generation}`;
     const score = document.createElement('span');
-    score.textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m · ${(report.best.stats.fitness * 100).toFixed(1)}%`;
+    const rlLabel = report.reinforcement?.improved ? ' · RL refined' : report.reinforcement?.failed ? ' · RL failed' : '';
+    score.textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m · ${(report.best.stats.fitness * 100).toFixed(1)}%${rlLabel}`;
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = 'Replay';
@@ -460,7 +491,9 @@ function archiveGeneration(report) {
   $('stat-distance').textContent = `${report.best.stats.horizontalDistance.toFixed(2)} m`;
   $('stat-average').textContent = `${(report.average * 100).toFixed(1)}%`;
   $('sim-status').classList.add('running');
-  $('sim-status').querySelector('span').textContent = 'GENERATION COMPLETE';
+  $('sim-status').querySelector('span').textContent = report.reinforcement?.failed
+    ? 'GENETIC CHAMPION · RL ERROR'
+    : report.reinforcement ? 'EVOLUTION + RL COMPLETE' : 'GENERATION COMPLETE';
   $('network-status').textContent = `Best network from generation ${report.generation} is ready to export.`;
   updateGenerationLabels();
   renderHistory();
@@ -498,8 +531,39 @@ async function startTraining(continueAutomatically) {
           await nextFrame();
         },
       });
+      if (state.learningStrategy === 'hybrid') {
+        try {
+          const refinement = await refinePolicy(trainer, report.bestNetwork, report.best.stats, {
+            learningRate: state.learningRate,
+            episodes: state.rlEpisodes,
+            seed: ++state.seed,
+            yieldControl: async progress => {
+              setProgress(`RL policy search · generation ${report.generation} · batch ${progress.batch}/${progress.batches}`);
+              await nextFrame();
+            },
+          });
+          report.reinforcement = {
+            improved: refinement.improved,
+            rewardBefore: refinement.rewardBefore,
+            rewardAfter: refinement.rewardAfter,
+            episodes: refinement.episodes,
+          };
+          if (refinement.improved) {
+            report.bestNetwork = refinement.weights.slice();
+            report.best = { ...report.best, stats: refinement.stats };
+            trainer.population.networks[0].weights.set(refinement.weights);
+          }
+        } catch (error) {
+          report.reinforcement = { improved: false, failed: true, error: error.message };
+          archiveGeneration(report);
+          throw new Error(`RL refinement failed after generation ${report.generation}: ${error.message}`, { cause: error });
+        }
+      }
       archiveGeneration(report);
-      setProgress(`Generation ${report.generation} complete · best distance ${report.best.stats.horizontalDistance.toFixed(2)} m.`);
+      const refinementNote = report.reinforcement
+        ? report.reinforcement.improved ? ' · RL improved the champion' : ' · RL kept the genetic champion'
+        : '';
+      setProgress(`Generation ${report.generation} complete · best distance ${report.best.stats.horizontalDistance.toFixed(2)} m${refinementNote}.`);
       if (!state.auto) break;
       await new Promise(resolve => setTimeout(resolve, 350));
     } while (state.auto);
@@ -577,6 +641,9 @@ for (const input of [$('population-size'), $('mutation-rate')]) {
   input.addEventListener('change', () => {
     if (state.training) return;
     updatePopulationSettings();
+    state.learningStrategy = $('learning-strategy').value;
+    state.learningRate = Number($('learning-rate').value);
+    state.rlEpisodes = Number($('rl-episodes').value);
     if (state.trainer) resetTraining('Evolution settings changed. Previous generations were cleared.');
   });
 }
